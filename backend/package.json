@@ -1,0 +1,15 @@
+{
+  "name": "khelsetu-backend",
+  "version": "0.1.0",
+  "description": "Backend API for KhelSetu: Sports Event Management and E-Commerce Platform",
+  "main": "src/app.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/app.js",
+    "start": "node src/app.js"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^5.1.0"
+  }
+}
