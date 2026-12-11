@@ -6,6 +6,7 @@ import HomePage from './pages/HomePage.jsx';
 import OrganizerDashboard from './pages/OrganizerDashboard.jsx';
 import ParticipantDashboard from './pages/ParticipantDashboard.jsx';
 import ProfilePage from './pages/ProfilePage.jsx';
+import StorePage from './pages/StorePage.jsx';
 import VolunteerDashboard from './pages/VolunteerDashboard.jsx';
 
 const ROLE_TABS = {
@@ -46,8 +47,15 @@ const ROLE_TABS = {
 function MainShell() {
   const { user, loading, logout } = useAuth();
   const [view, setView] = useState('home'); // 'home' | 'auth' | 'dashboard'
+  const [homeMode, setHomeMode] = useState('events'); // 'events' | 'store'
   const [activeRole, setActiveRole] = useState('Participant');
   const [activeTab, setActiveTab] = useState('dashboard');
+
+  // Store state
+  const [cart, setCart] = useState([]);
+  const [wishlist, setWishlist] = useState([]);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [wishlistOpen, setWishlistOpen] = useState(false);
 
   useEffect(() => {
     if (user?.roles?.length > 0) {
@@ -82,14 +90,43 @@ function MainShell() {
     return <AuthPage onBrowsePublic={() => setView('home')} />;
   }
 
-  // Home / Landing Page with full Navigation Bar
+  // Home / Landing Page with Top Mode Bar (Events | Store) above Navbar
   if (view === 'home' || !user) {
+    const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
     return (
       <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
+        {/* Top Switcher Bar Above Navbar */}
+        <div className="bg-slate-950 text-slate-300">
+          <div className="mx-auto flex max-w-7xl items-center justify-center px-4 py-2 text-xs sm:px-6">
+            <div className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 p-1">
+              <button
+                onClick={() => setHomeMode('events')}
+                className={`rounded-lg px-4 py-1.5 font-bold transition ${
+                  homeMode === 'events'
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                Sports Events
+              </button>
+              <button
+                onClick={() => setHomeMode('store')}
+                className={`rounded-lg px-4 py-1.5 font-bold transition ${
+                  homeMode === 'store'
+                    ? 'bg-orange-600 text-white shadow-sm'
+                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                }`}
+              >
+                Sports Store
+              </button>
+            </div>
+          </div>
+        </div>
+
         <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/95 backdrop-blur">
           <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
             <button
-              onClick={() => scrollToSection('home-hero')}
+              onClick={() => scrollToSection(homeMode === 'events' ? 'home-hero' : 'store-hero')}
               className="flex items-center gap-2.5 text-left"
             >
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-orange-500 to-indigo-700 text-sm font-black text-white shadow-sm">
@@ -98,37 +135,71 @@ function MainShell() {
               <div>
                 <span className="text-lg font-extrabold tracking-tight text-slate-900">KhelSetu</span>
                 <span className="ml-2 hidden rounded-full bg-orange-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-orange-600 sm:inline-block">
-                  Sports Events
+                  {homeMode === 'events' ? 'Sports Events' : 'Sports Store'}
                 </span>
               </div>
             </button>
 
-            <nav className="hidden items-center gap-6 text-xs font-bold text-slate-600 md:flex">
-              <button onClick={() => scrollToSection('home-hero')} className="hover:text-orange-600">
-                Home
-              </button>
-              <button onClick={() => scrollToSection('upcoming-events')} className="hover:text-orange-600">
-                Events
-              </button>
-              <button onClick={() => scrollToSection('categories')} className="hover:text-orange-600">
-                Categories
-              </button>
-              <button onClick={() => scrollToSection('how-it-works')} className="hover:text-orange-600">
-                How It Works
-              </button>
-              <button onClick={() => scrollToSection('for-organizers')} className="hover:text-orange-600">
-                For Organizers
-              </button>
-            </nav>
+            {homeMode === 'events' ? (
+              <nav className="hidden items-center gap-6 text-xs font-bold text-slate-600 md:flex">
+                <button onClick={() => scrollToSection('home-hero')} className="hover:text-orange-600">
+                  Home
+                </button>
+                <button onClick={() => scrollToSection('upcoming-events')} className="hover:text-orange-600">
+                  Events
+                </button>
+                <button onClick={() => scrollToSection('categories')} className="hover:text-orange-600">
+                  Categories
+                </button>
+                <button onClick={() => scrollToSection('how-it-works')} className="hover:text-orange-600">
+                  How It Works
+                </button>
+                <button onClick={() => scrollToSection('for-organizers')} className="hover:text-orange-600">
+                  For Organizers
+                </button>
+              </nav>
+            ) : (
+              <nav className="hidden items-center gap-6 text-xs font-bold text-slate-600 md:flex">
+                <button onClick={() => scrollToSection('store-hero')} className="hover:text-orange-600">
+                  Store Home
+                </button>
+                <button onClick={() => scrollToSection('store-categories')} className="hover:text-orange-600">
+                  Categories
+                </button>
+                <button onClick={() => scrollToSection('store-products')} className="hover:text-orange-600">
+                  Products
+                </button>
+                <button onClick={() => scrollToSection('store-deals')} className="hover:text-orange-600">
+                  Deals
+                </button>
+              </nav>
+            )}
 
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2">
+              {homeMode === 'store' && (
+                <>
+                  <button
+                    onClick={() => setWishlistOpen(true)}
+                    className="rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  >
+                    Wishlist ({wishlist.length})
+                  </button>
+                  <button
+                    onClick={() => setCartOpen(true)}
+                    className="rounded-xl bg-indigo-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-600"
+                  >
+                    Cart ({cartCount})
+                  </button>
+                </>
+              )}
+
               {user ? (
                 <>
                   <button
                     onClick={() => setView('dashboard')}
                     className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-500"
                   >
-                    Go to {activeRole} Dashboard
+                    {activeRole} Dashboard
                   </button>
                   <button
                     onClick={logout}
@@ -141,16 +212,18 @@ function MainShell() {
                 <>
                   <button
                     onClick={() => setView('auth')}
-                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                    className="rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
                   >
                     Sign In
                   </button>
-                  <button
-                    onClick={() => setView('auth')}
-                    className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-500"
-                  >
-                    Register / Host Event
-                  </button>
+                  {homeMode === 'events' && (
+                    <button
+                      onClick={() => setView('auth')}
+                      className="rounded-xl bg-orange-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-orange-500"
+                    >
+                      Register / Host Event
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -158,23 +231,36 @@ function MainShell() {
         </header>
 
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6">
-          <HomePage
-            user={user}
-            onNavigateAuth={() => setView('auth')}
-            onGoDashboard={() => setView('dashboard')}
-          />
+          {homeMode === 'events' ? (
+            <HomePage
+              user={user}
+              onNavigateAuth={() => setView('auth')}
+              onGoDashboard={() => setView('dashboard')}
+            />
+          ) : (
+            <StorePage
+              cart={cart}
+              setCart={setCart}
+              wishlist={wishlist}
+              setWishlist={setWishlist}
+              cartOpen={cartOpen}
+              setCartOpen={setCartOpen}
+              wishlistOpen={wishlistOpen}
+              setWishlistOpen={setWishlistOpen}
+            />
+          )}
         </main>
 
         <footer className="border-t border-slate-200 bg-white py-8">
           <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 px-4 text-xs text-slate-500 sm:flex-row sm:px-6">
             <p className="font-semibold text-slate-700">
-              KhelSetu — Sports Event Management &amp; Discovery Platform
+              {homeMode === 'events'
+                ? 'KhelSetu — Sports Event Management & Discovery Platform'
+                : 'KhelSetu Sports E-Store — Official Gear & Equipment'}
             </p>
             <div className="flex gap-5 font-semibold">
-              <button onClick={() => scrollToSection('home-hero')} className="hover:text-orange-600">Home</button>
-              <button onClick={() => scrollToSection('upcoming-events')} className="hover:text-orange-600">Events</button>
-              <button onClick={() => scrollToSection('categories')} className="hover:text-orange-600">Categories</button>
-              <button onClick={() => scrollToSection('how-it-works')} className="hover:text-orange-600">How It Works</button>
+              <button onClick={() => setHomeMode('events')} className="hover:text-orange-600">Sports Events</button>
+              <button onClick={() => setHomeMode('store')} className="hover:text-orange-600">Sports Store</button>
             </div>
           </div>
         </footer>
