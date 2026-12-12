@@ -1,4 +1,13 @@
 import pool from '../config/db.js';
+import {
+  optionalTrimmedString,
+  parseIsoDateOnly,
+  parsePositiveIntId,
+  validateEnum,
+} from '../utils/validators.js';
+
+const VOLUNTEER_REQUEST_STATUSES = ['Requested', 'Approved', 'Rejected', 'Completed'];
+const VOLUNTEER_ATTENDANCE_STATUSES = ['Present', 'Absent', 'Late', 'Excused'];
 
 export async function listAvailableVolunteerEvents(req, res, next) {
   try {
@@ -22,37 +31,51 @@ export async function listAvailableVolunteerEvents(req, res, next) {
 
 export async function assignOrRequestVolunteer(req, res, next) {
   try {
-    const { id } = req.params; // event_id
+    const id = parsePositiveIntId(req.params.id, 'event ID');
     const { user_id, task_title, task_description, role_label } = req.body || {};
     const isOrganizerOrAdmin = req.user.roles.includes('Organizer') || req.user.roles.includes('Admin');
 
     // Volunteer self-requests for themselves; Organizer/Admin can assign a specific volunteer
-    const targetUserId = isOrganizerOrAdmin && user_id ? Number(user_id) : req.user.user_id;
+    const targetUserId = isOrganizerOrAdmin && user_id ? parsePositiveIntId(user_id, 'user_id') : req.user.user_id;
     const requestStatus = isOrganizerOrAdmin && user_id ? 'Approved' : 'Requested';
     const assignedBy = isOrganizerOrAdmin && user_id ? req.user.user_id : null;
 
+    const cleanTaskTitle = optionalTrimmedString(task_title, 'Task title', { max: 150 });
+    const cleanTaskDesc = optionalTrimmedString(task_description, 'Task description', { max: 2000 });
+    const cleanRoleLabel = optionalTrimmedString(role_label, 'Role label', { max: 100 }) || 'General Volunteer';
+
     const { rows: ev } = await pool.query(
-      `SELECT event_id, organizer_id, approval_status FROM events WHERE event_id = $1`,
+      `SELECT event_id, organizer_id, approval_status, status FROM events WHERE event_id = $1`,
       [id]
     );
     if (ev.length === 0) return res.status(404).json({ success: false, message: 'Event not found' });
-    if (ev[0].approval_status !== 'Approved') {
-      return res.status(400).json({ success: false, message: 'Volunteers can only join approved events' });
+    if (ev[0].approval_status !== 'Approved' || !['Upcoming', 'Ongoing'].includes(ev[0].status)) {
+      return res.status(400).json({ success: false, message: 'Volunteers can only join approved upcoming or ongoing events' });
+    }
+
+    if (isOrganizerOrAdmin && user_id) {
+      if (!req.user.roles.includes('Admin') && Number(ev[0].organizer_id) !== Number(req.user.user_id)) {
+        return res.status(403).json({ success: false, message: 'You can only assign volunteers to your own events' });
+      }
+      const { rows: targetUser } = await pool.query('SELECT user_id, status FROM users WHERE user_id = $1', [targetUserId]);
+      if (targetUser.length === 0 || targetUser[0].status !== 'Active') {
+        return res.status(404).json({ success: false, message: 'Target volunteer account not found or inactive' });
+      }
+    }
+
+    const { rows: dup } = await pool.query(
+      'SELECT volunteer_assignment_id FROM event_volunteers WHERE event_id = $1 AND user_id = $2',
+      [id, targetUserId]
+    );
+    if (dup.length > 0) {
+      return res.status(409).json({ success: false, message: 'Volunteer request or assignment already exists for this event' });
     }
 
     const { rows } = await pool.query(
       `INSERT INTO event_volunteers (event_id, user_id, assigned_by, task_title, task_description, role_label, request_status)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        RETURNING *`,
-      [
-        id,
-        targetUserId,
-        assignedBy,
-        task_title || null,
-        task_description || null,
-        role_label || 'General Volunteer',
-        requestStatus,
-      ]
+      [id, targetUserId, assignedBy, cleanTaskTitle, cleanTaskDesc, cleanRoleLabel, requestStatus]
     );
     res.status(201).json({
       success: true,
@@ -66,7 +89,7 @@ export async function assignOrRequestVolunteer(req, res, next) {
 
 export async function getEventVolunteers(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'event ID');
     const { rows } = await pool.query(
       `SELECT ev.*, u.first_name, u.last_name, u.email, u.phone_no,
               COALESCE(
@@ -129,8 +152,21 @@ export async function getMyVolunteerAssignments(req, res, next) {
 
 export async function updateVolunteerAssignment(req, res, next) {
   try {
-    const { id } = req.params;
-    const { request_status, task_title, task_description, role_label } = req.body;
+    const id = parsePositiveIntId(req.params.id, 'volunteer assignment ID');
+    const { request_status, task_title, task_description, role_label } = req.body || {};
+
+    const cleanStatus =
+      request_status !== undefined
+        ? validateEnum(request_status, VOLUNTEER_REQUEST_STATUSES, 'Request status')
+        : undefined;
+    const cleanTaskTitle =
+      task_title !== undefined ? optionalTrimmedString(task_title, 'Task title', { max: 150 }) : undefined;
+    const cleanTaskDesc =
+      task_description !== undefined
+        ? optionalTrimmedString(task_description, 'Task description', { max: 2000 })
+        : undefined;
+    const cleanRoleLabel =
+      role_label !== undefined ? optionalTrimmedString(role_label, 'Role label', { max: 100 }) : undefined;
 
     const { rows: existing } = await pool.query(
       `SELECT ev.*, e.organizer_id
@@ -155,10 +191,10 @@ export async function updateVolunteerAssignment(req, res, next) {
        WHERE volunteer_assignment_id = $6
        RETURNING *`,
       [
-        request_status ?? existing[0].request_status,
-        task_title !== undefined ? task_title : existing[0].task_title,
-        task_description !== undefined ? task_description : existing[0].task_description,
-        role_label !== undefined ? role_label : existing[0].role_label,
+        cleanStatus ?? existing[0].request_status,
+        cleanTaskTitle !== undefined ? cleanTaskTitle : existing[0].task_title,
+        cleanTaskDesc !== undefined ? cleanTaskDesc : existing[0].task_description,
+        cleanRoleLabel !== undefined ? cleanRoleLabel || 'General Volunteer' : existing[0].role_label,
         req.user.user_id,
         id,
       ]
@@ -171,8 +207,12 @@ export async function updateVolunteerAssignment(req, res, next) {
 
 export async function markVolunteerAttendance(req, res, next) {
   try {
-    const { id } = req.params; // volunteer_assignment_id
+    const id = parsePositiveIntId(req.params.id, 'volunteer assignment ID');
     const { attendance_date, status, notes, check_out } = req.body || {};
+
+    const cleanStatus = validateEnum(status || 'Present', VOLUNTEER_ATTENDANCE_STATUSES, 'Attendance status');
+    const dateVal = parseIsoDateOnly(attendance_date, 'Attendance date') || new Date().toISOString().slice(0, 10);
+    const cleanNotes = optionalTrimmedString(notes, 'Notes', { max: 500 });
 
     const { rows: assignRows } = await pool.query(
       `SELECT ev.*, e.organizer_id
@@ -194,7 +234,6 @@ export async function markVolunteerAttendance(req, res, next) {
       return res.status(400).json({ success: false, message: 'Volunteer assignment must be Approved first' });
     }
 
-    const dateVal = attendance_date || new Date().toISOString().slice(0, 10);
     const { rows } = await pool.query(
       `INSERT INTO volunteer_attendance (volunteer_assignment_id, attendance_date, check_in, check_out, status, notes)
        VALUES ($1, $2, NOW(), $3, $4, $5)
@@ -204,7 +243,7 @@ export async function markVolunteerAttendance(req, res, next) {
                      notes = COALESCE(EXCLUDED.notes, volunteer_attendance.notes),
                      updated_at = NOW()
        RETURNING *`,
-      [id, dateVal, check_out ? new Date() : null, status || 'Present', notes || null]
+      [id, dateVal, check_out ? new Date() : null, cleanStatus, cleanNotes]
     );
     res.json({ success: true, data: rows[0] });
   } catch (err) {

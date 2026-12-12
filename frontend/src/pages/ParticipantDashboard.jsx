@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { Alert, EmptyState, Modal, StatCard, StatusBadge } from '../components/UI.jsx';
+import { Alert, EmptyState, FieldError, Modal, StatCard, StatusBadge } from '../components/UI.jsx';
+import { DUMMY_EVENTS } from '../data/dummyEvents.js';
+import { notifyEventsUpdated, subscribeEventsUpdated } from '../utils/eventSync.js';
+import { validateOptionalText, validatePhone, validateRequiredText } from '../utils/validation.js';
 
 const INPUT_CLS =
-  'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder-slate-400 focus:border-orange-500 focus:outline-none';
+  'w-full rounded-xl border border-border bg-background px-3 py-2 text-xs text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none';
 
-export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
+export default function ParticipantDashboard({ activeTab, dbOnly = false, onRequireAuth }) {
   const { user } = useAuth();
   const [events, setEvents] = useState([]);
   const [categories, setCategories] = useState([]);
@@ -33,10 +36,17 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [feedbackModalEventId, setFeedbackModalEventId] = useState(null);
   const [feedbackForm, setFeedbackForm] = useState({ rating: 5, comments: '' });
+  const [feedbackErrors, setFeedbackErrors] = useState({});
+  const [regForm, setRegForm] = useState({ team_name: '', emergency_contact: '' });
+  const [regErrors, setRegErrors] = useState({});
   const [alert, setAlert] = useState({ type: '', message: '' });
 
   async function loadEvents(overrideFilters) {
     const activeFilters = overrideFilters || filters;
+    if (activeFilters.max_fee !== '' && (Number.isNaN(Number(activeFilters.max_fee)) || Number(activeFilters.max_fee) < 0)) {
+      setAlert({ type: 'error', message: 'Max fee filter must be 0 or greater.' });
+      return;
+    }
     try {
       const qs = new URLSearchParams();
       Object.entries(activeFilters).forEach(([k, v]) => {
@@ -74,6 +84,13 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
     loadMyData();
   }, [activeTab, user]);
 
+  useEffect(() => {
+    return subscribeEventsUpdated(() => {
+      loadEvents();
+      loadMyData();
+    });
+  }, [user, filters]);
+
   function handleCategoryPill(catId) {
     const next = { ...filters, category_id: catId };
     setFilters(next);
@@ -82,6 +99,15 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
 
   async function openEventDetails(ev) {
     setDetailEvent(ev);
+    setRegForm({ team_name: '', emergency_contact: '' });
+    setRegErrors({});
+    if (ev.is_demo) {
+      setDetailSchedules([]);
+      setDetailResults([]);
+      setDetailGallery([]);
+      setDetailFeedback([]);
+      return;
+    }
     try {
       const [schRes, resRes, galRes, fbRes] = await Promise.all([
         apiRequest(`/api/events/${ev.event_id}/schedules`),
@@ -98,18 +124,43 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
     }
   }
 
-  async function handleRegister(eventId) {
+  async function handleRegister(event) {
+    if (event.is_demo) {
+      setAlert({ type: 'info', message: 'This is sample preview data. Ask an Admin or Organizer to publish a live event in the database to register.' });
+      return;
+    }
     if (!user) {
       onRequireAuth?.();
       return;
     }
+    const errs = {};
+    if (event.participation_type === 'Team') {
+      const teamErr = validateRequiredText(regForm.team_name, 'Team name', { min: 2, max: 150 });
+      if (teamErr) errs.team_name = teamErr;
+    } else if (regForm.team_name.trim()) {
+      const teamErr = validateOptionalText(regForm.team_name, 'Team name', { max: 150 });
+      if (teamErr) errs.team_name = teamErr;
+    }
+    const ecErr = validatePhone(regForm.emergency_contact, 'Emergency contact');
+    if (ecErr) errs.emergency_contact = ecErr;
+
+    if (Object.keys(errs).length > 0) {
+      setRegErrors(errs);
+      return;
+    }
+    setRegErrors({});
     try {
       const res = await apiRequest('/api/event-registrations', {
         method: 'POST',
-        body: JSON.stringify({ event_id: eventId }),
+        body: JSON.stringify({
+          event_id: event.event_id,
+          team_name: regForm.team_name.trim() || undefined,
+          emergency_contact: regForm.emergency_contact.trim() || undefined,
+        }),
       });
       setAlert({ type: 'success', message: res.message });
       setDetailEvent(null);
+      notifyEventsUpdated();
       loadEvents();
       loadMyData();
     } catch (err) {
@@ -119,6 +170,10 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
 
   async function handlePay(e) {
     e.preventDefault();
+    if (!['UPI', 'Card', 'NetBanking', 'Wallet', 'Cash'].includes(paymentMethod)) {
+      setAlert({ type: 'error', message: 'Please select a valid payment method.' });
+      return;
+    }
     try {
       const res = await apiRequest('/api/event-payments', {
         method: 'POST',
@@ -138,6 +193,7 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
     try {
       await apiRequest(`/api/event-registrations/${regId}`, { method: 'DELETE' });
       setAlert({ type: 'success', message: 'Registration cancelled' });
+      notifyEventsUpdated();
       loadMyData();
       loadEvents();
     } catch (err) {
@@ -147,10 +203,22 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
 
   async function handleSubmitFeedback(e) {
     e.preventDefault();
+    const errs = {};
+    const ratingNum = Number(feedbackForm.rating);
+    if (!Number.isInteger(ratingNum) || ratingNum < 1 || ratingNum > 5) {
+      errs.rating = 'Rating must be between 1 and 5.';
+    }
+    const commentErr = validateRequiredText(feedbackForm.comments, 'Feedback comment', { min: 3, max: 2000 });
+    if (commentErr) errs.comments = commentErr;
+    if (Object.keys(errs).length > 0) {
+      setFeedbackErrors(errs);
+      return;
+    }
+    setFeedbackErrors({});
     try {
       await apiRequest(`/api/events/${feedbackModalEventId}/feedback`, {
         method: 'POST',
-        body: JSON.stringify(feedbackForm),
+        body: JSON.stringify({ rating: ratingNum, comments: feedbackForm.comments.trim() }),
       });
       setAlert({ type: 'success', message: 'Feedback submitted!' });
       setFeedbackModalEventId(null);
@@ -160,6 +228,12 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
     }
   }
 
+  const hasActiveFilter = Boolean(
+    filters.search || filters.category_id || filters.city || filters.date || filters.max_fee !== '' || filters.status
+  );
+  const usingDummy = !dbOnly && events.length === 0 && !hasActiveFilter;
+  const displayEvents = usingDummy ? DUMMY_EVENTS : events;
+
   return (
     <div className="space-y-6">
       {alert.message && (
@@ -168,7 +242,7 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
 
       {user && activeTab === 'dashboard' && (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <StatCard label="Available Events" value={events.length} subtext="Approved events" />
+          <StatCard label="Available Events" value={displayEvents.length} subtext={usingDummy ? 'Sample preview' : 'Approved DB events'} />
           <StatCard label="My Registrations" value={myRegistrations.length} accent="sky" subtext="Joined events" />
           <StatCard label="My Payments" value={myPayments.length} accent="amber" subtext="Completed" />
           <StatCard label="My Certificates" value={myCertificates.length} accent="emerald" subtext="Earned" />
@@ -177,16 +251,16 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
 
       {(activeTab === 'dashboard' || activeTab === 'browse') && (
         <div className="space-y-6">
-          {/* KhelDwar-inspired Sports Hero Banner */}
-          <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950 via-indigo-900 to-orange-600 p-7 text-white shadow-lg md:p-10">
+          {/* Bloom-styled Sports Hero Banner */}
+          <section className="rounded-3xl border border-border bg-muted/60 p-7 shadow-sm md:p-10">
             <div className="max-w-2xl space-y-3">
-              <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-orange-200 backdrop-blur">
+              <span className="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-accent px-3 py-1 text-xs font-semibold text-accent-foreground">
                 India&apos;s Sports Event Calendar &amp; Registration Hub
               </span>
-              <h1 className="text-3xl font-extrabold tracking-tight md:text-4xl">
+              <h1 className="text-3xl font-semibold tracking-tight text-primary md:text-4xl">
                 Discover, Register &amp; Compete in Live Sports Events
               </h1>
-              <p className="text-sm text-indigo-100">
+              <p className="text-sm text-muted-foreground">
                 Browse marathons, cricket tournaments, football leagues, and badminton championships. Track your bib, schedules, results, and certificates in one place.
               </p>
             </div>
@@ -195,8 +269,10 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
             <div className="mt-6 flex flex-wrap gap-2">
               <button
                 onClick={() => handleCategoryPill('')}
-                className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
-                  filters.category_id === '' ? 'bg-orange-500 text-white shadow' : 'bg-white/15 text-white hover:bg-white/25'
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
+                  filters.category_id === ''
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'border border-border bg-card text-foreground/80 hover:bg-muted'
                 }`}
               >
                 All Sports
@@ -205,10 +281,10 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
                 <button
                   key={c.event_cat_id}
                   onClick={() => handleCategoryPill(String(c.event_cat_id))}
-                  className={`rounded-full px-4 py-1.5 text-xs font-bold transition ${
+                  className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                     String(filters.category_id) === String(c.event_cat_id)
-                      ? 'bg-orange-500 text-white shadow'
-                      : 'bg-white/15 text-white hover:bg-white/25'
+                      ? 'bg-primary text-primary-foreground shadow-xs'
+                      : 'border border-border bg-card text-foreground/80 hover:bg-muted'
                   }`}
                 >
                   {c.cat_name}
@@ -249,6 +325,7 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
             />
             <input
               type="number"
+              min="0"
               placeholder="Max Fee (₹)"
               value={filters.max_fee}
               onChange={(e) => setFilters({ ...filters, max_fee: e.target.value })}
@@ -271,11 +348,24 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
             </div>
           </div>
 
-          {events.length === 0 ? (
-            <EmptyState title="No matching events" description="Try adjusting your search or filter criteria." />
+          {usingDummy && (
+            <div className="flex items-center justify-between rounded-xl border border-amber-200 bg-accent px-4 py-2.5 text-xs font-medium text-accent-foreground">
+              <span>Showing sample preview events because no approved events are in PostgreSQL yet. Turn on &quot;DB Only&quot; to hide sample data.</span>
+            </div>
+          )}
+
+          {displayEvents.length === 0 ? (
+            <EmptyState
+              title={dbOnly ? 'No approved events in database' : 'No matching events'}
+              description={
+                dbOnly
+                  ? 'Events created or approved by Admin will appear here automatically.'
+                  : 'Try adjusting your search or filter criteria.'
+              }
+            />
           ) : (
             <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-              {events.map((ev) => {
+              {displayEvents.map((ev) => {
                 const filledPct = Math.min(
                   100,
                   Math.round((Number(ev.registered_count || 0) / Math.max(Number(ev.max_participants || 1), 1)) * 100)
@@ -283,18 +373,18 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
                 return (
                   <div
                     key={ev.event_id}
-                    className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg"
+                    className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-lg"
                   >
                     {ev.banner_url ? (
                       <div className="relative h-40 w-full overflow-hidden">
                         <img src={ev.banner_url} alt={ev.event_name} className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
-                        <span className="absolute left-3 top-3 rounded-full bg-white/90 px-2.5 py-0.5 text-xs font-bold text-orange-600 shadow">
+                        <span className="absolute left-3 top-3 rounded-full bg-white/90 px-2.5 py-0.5 text-xs font-semibold text-accent-foreground shadow">
                           {ev.cat_name}
                         </span>
                       </div>
                     ) : (
-                      <div className="relative flex h-32 items-center justify-center bg-gradient-to-br from-orange-500 to-indigo-700 p-4 text-center">
-                        <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-bold uppercase tracking-widest text-white backdrop-blur">
+                      <div className="relative flex h-32 items-center justify-center bg-gradient-to-br from-amber-50 via-muted to-amber-100/70 p-4 text-center">
+                        <span className="rounded-full border border-amber-200 bg-white/90 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-accent-foreground">
                           {ev.cat_name} • {ev.subcat_name}
                         </span>
                       </div>
@@ -303,36 +393,38 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
                     <div className="flex flex-1 flex-col justify-between p-5 space-y-3">
                       <div>
                         <div className="flex items-start justify-between gap-2">
-                          <h3 className="text-base font-bold text-slate-900">{ev.event_name}</h3>
+                          <h3 className="text-base font-semibold text-card-foreground">{ev.event_name}</h3>
                           <StatusBadge status={ev.status} />
                         </div>
-                        <p className="mt-1 text-xs font-medium text-slate-600">{ev.venue}, {ev.city}</p>
-                        <p className="mt-1 text-xs text-slate-500">
+                        <p className="mt-1 text-xs font-medium text-muted-foreground">{ev.venue}, {ev.city}</p>
+                        <p className="mt-1 text-xs text-muted-foreground">
                           {new Date(ev.start_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}
                         </p>
                       </div>
 
                       <div>
                         <div className="mb-1 flex justify-between text-xs">
-                          <span className="font-bold text-orange-600">
+                          <span className="font-bold text-foreground">
                             {Number(ev.entry_fee) === 0 ? 'Free Entry' : `₹${ev.entry_fee}`}
                           </span>
-                          <span className="text-slate-500">{ev.available_slots} slots left</span>
+                          <span className="text-muted-foreground">{ev.available_slots} slots left</span>
                         </div>
-                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                          <div className="h-full rounded-full bg-orange-500" style={{ width: `${filledPct}%` }} />
+                        <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                          <div className="h-full rounded-full bg-primary" style={{ width: `${filledPct}%` }} />
                         </div>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                        {ev.my_registration ? (
+                      <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+                        {ev.is_demo ? (
+                          <span className="text-xs font-medium text-amber-700">Preview Event</span>
+                        ) : ev.my_registration ? (
                           <StatusBadge status={ev.my_registration.status} />
                         ) : (
-                          <span className="text-xs font-medium text-slate-400">Open for registration</span>
+                          <span className="text-xs font-medium text-muted-foreground">Open for registration</span>
                         )}
                         <button
                           onClick={() => openEventDetails(ev)}
-                          className="rounded-xl bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white transition hover:bg-orange-500"
+                          className="rounded-xl bg-primary px-3.5 py-1.5 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
                         >
                           View &amp; Register
                         </button>
@@ -516,13 +608,60 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
               </div>
             )}
 
-            {!detailEvent.my_registration && detailEvent.available_slots > 0 && (
-              <button
-                onClick={() => handleRegister(detailEvent.event_id)}
-                className="w-full rounded-xl bg-orange-600 py-3 text-sm font-bold text-white hover:bg-orange-500"
-              >
-                {user ? 'Register for Event' : 'Sign In to Register'}
-              </button>
+            {!detailEvent.my_registration && detailEvent.available_slots > 0 && ['Upcoming', 'Ongoing'].includes(detailEvent.status) && (
+              <div className="space-y-3 border-t border-border pt-4">
+                {detailEvent.is_demo ? (
+                  <div className="rounded-xl border border-amber-200 bg-accent p-3 text-xs text-accent-foreground">
+                    This is sample preview data. Live registrations open once an Admin or Organizer publishes an event in PostgreSQL.
+                  </div>
+                ) : (
+                  <>
+                    {user && (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {(detailEvent.participation_type === 'Team' || detailEvent.participation_type === 'Both') && (
+                          <div>
+                            <label className="mb-1 block text-xs font-medium text-muted-foreground">
+                              Team Name {detailEvent.participation_type === 'Team' ? '*' : '(Optional)'}
+                            </label>
+                            <input
+                              maxLength={150}
+                              placeholder="Enter team name"
+                              value={regForm.team_name}
+                              onChange={(e) => {
+                                setRegForm((p) => ({ ...p, team_name: e.target.value }));
+                                if (regErrors.team_name) setRegErrors((p) => ({ ...p, team_name: '' }));
+                              }}
+                              className={INPUT_CLS}
+                            />
+                            <FieldError error={regErrors.team_name} />
+                          </div>
+                        )}
+                        <div>
+                          <label className="mb-1 block text-xs font-medium text-muted-foreground">Emergency Contact (Optional)</label>
+                          <input
+                            type="tel"
+                            maxLength={20}
+                            placeholder="e.g. 9876543210"
+                            value={regForm.emergency_contact}
+                            onChange={(e) => {
+                              setRegForm((p) => ({ ...p, emergency_contact: e.target.value }));
+                              if (regErrors.emergency_contact) setRegErrors((p) => ({ ...p, emergency_contact: '' }));
+                            }}
+                            className={INPUT_CLS}
+                          />
+                          <FieldError error={regErrors.emergency_contact} />
+                        </div>
+                      </div>
+                    )}
+                    <button
+                      onClick={() => handleRegister(detailEvent)}
+                      className="w-full rounded-xl bg-primary py-3 text-sm font-semibold text-primary-foreground hover:opacity-90"
+                    >
+                      {user ? 'Register for Event' : 'Sign In to Register'}
+                    </button>
+                  </>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -548,21 +687,37 @@ export default function ParticipantDashboard({ activeTab, onRequireAuth }) {
         )}
       </Modal>
 
-      <Modal open={Boolean(feedbackModalEventId)} title="Submit Event Feedback" onClose={() => setFeedbackModalEventId(null)}>
-        <form onSubmit={handleSubmitFeedback} className="space-y-4">
+      <Modal
+        open={Boolean(feedbackModalEventId)}
+        title="Submit Event Feedback"
+        onClose={() => {
+          setFeedbackModalEventId(null);
+          setFeedbackErrors({});
+        }}
+      >
+        <form noValidate onSubmit={handleSubmitFeedback} className="space-y-4">
           <div>
             <label className="mb-1 block text-xs font-medium text-slate-600">Rating (1–5)</label>
             <select value={feedbackForm.rating} onChange={(e) => setFeedbackForm({ ...feedbackForm, rating: Number(e.target.value) })} className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900">
               {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} Stars</option>)}
             </select>
+            <FieldError error={feedbackErrors.rating} />
           </div>
-          <textarea
-            placeholder="Share your experience..."
-            value={feedbackForm.comments}
-            onChange={(e) => setFeedbackForm({ ...feedbackForm, comments: e.target.value })}
-            className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
-            rows={3}
-          />
+          <div>
+            <textarea
+              required
+              maxLength={2000}
+              placeholder="Share your experience..."
+              value={feedbackForm.comments}
+              onChange={(e) => {
+                setFeedbackForm({ ...feedbackForm, comments: e.target.value });
+                if (feedbackErrors.comments) setFeedbackErrors((p) => ({ ...p, comments: '' }));
+              }}
+              className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
+              rows={3}
+            />
+            <FieldError error={feedbackErrors.comments} />
+          </div>
           <button type="submit" className="w-full rounded-xl bg-orange-600 py-2.5 text-sm font-bold text-white">
             Submit Feedback
           </button>

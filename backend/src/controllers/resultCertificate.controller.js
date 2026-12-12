@@ -1,12 +1,30 @@
 import crypto from 'node:crypto';
 import pool from '../config/db.js';
+import {
+  optionalTrimmedString,
+  parseIsoDateOnly,
+  parsePositiveInt,
+  parsePositiveIntId,
+  validateOptionalUrl,
+} from '../utils/validators.js';
 
 export async function publishEventResult(req, res, next) {
   try {
-    const { id } = req.params;
-    const { user_id, ranking, score, category, remarks, result_date } = req.body;
-    if (!user_id) {
-      return res.status(400).json({ success: false, message: 'user_id is required' });
+    const id = parsePositiveIntId(req.params.id, 'event ID');
+    const { user_id, ranking, score, category, remarks, result_date } = req.body || {};
+    const userId = parsePositiveIntId(user_id, 'user_id');
+
+    const cleanRanking =
+      ranking !== undefined && ranking !== null && ranking !== ''
+        ? parsePositiveInt(ranking, 'Ranking', { required: false, max: 100000 })
+        : null;
+    const cleanScore = optionalTrimmedString(score, 'Score', { max: 100 });
+    const cleanCategory = optionalTrimmedString(category, 'Category', { max: 100 }) || 'General';
+    const cleanRemarks = optionalTrimmedString(remarks, 'Remarks', { max: 1000 });
+    const cleanDate = parseIsoDateOnly(result_date, 'Result date') || new Date().toISOString().slice(0, 10);
+
+    if (cleanRanking === null && !cleanScore) {
+      return res.status(400).json({ success: false, message: 'Provide either a ranking or a score' });
     }
 
     const { rows: ev } = await pool.query('SELECT organizer_id FROM events WHERE event_id = $1', [id]);
@@ -17,7 +35,7 @@ export async function publishEventResult(req, res, next) {
 
     const { rows: reg } = await pool.query(
       `SELECT 1 FROM event_registrations WHERE event_id = $1 AND user_id = $2 AND status IN ('Registered', 'Attended')`,
-      [id, user_id]
+      [id, userId]
     );
     if (reg.length === 0) {
       return res.status(400).json({ success: false, message: 'User is not an active participant of this event' });
@@ -30,15 +48,7 @@ export async function publishEventResult(req, res, next) {
        DO UPDATE SET ranking = EXCLUDED.ranking, score = EXCLUDED.score, remarks = EXCLUDED.remarks,
                      result_date = EXCLUDED.result_date, updated_at = NOW()
        RETURNING *`,
-      [
-        id,
-        user_id,
-        ranking ? Number(ranking) : null,
-        score || null,
-        category || 'General',
-        remarks || null,
-        result_date || new Date().toISOString().slice(0, 10),
-      ]
+      [id, userId, cleanRanking, cleanScore, cleanCategory, cleanRemarks, cleanDate]
     );
     res.status(201).json({ success: true, data: rows[0] });
   } catch (err) {
@@ -48,7 +58,7 @@ export async function publishEventResult(req, res, next) {
 
 export async function getEventResults(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'event ID');
     const { rows } = await pool.query(
       `SELECT er.*, u.first_name, u.last_name, u.email, reg.bib_number
        FROM event_results er
@@ -66,11 +76,10 @@ export async function getEventResults(req, res, next) {
 
 export async function generateCertificate(req, res, next) {
   try {
-    const { id } = req.params;
-    const { user_id, certificate_url } = req.body;
-    if (!user_id) {
-      return res.status(400).json({ success: false, message: 'user_id is required' });
-    }
+    const id = parsePositiveIntId(req.params.id, 'event ID');
+    const { user_id, certificate_url } = req.body || {};
+    const userId = parsePositiveIntId(user_id, 'user_id');
+    const cleanUrl = validateOptionalUrl(certificate_url, 'Certificate URL', { allowRelative: true });
 
     const { rows: ev } = await pool.query('SELECT organizer_id, event_name FROM events WHERE event_id = $1', [id]);
     if (ev.length === 0) return res.status(404).json({ success: false, message: 'Event not found' });
@@ -80,14 +89,14 @@ export async function generateCertificate(req, res, next) {
 
     const { rows: reg } = await pool.query(
       `SELECT 1 FROM event_registrations WHERE event_id = $1 AND user_id = $2 AND status IN ('Registered', 'Attended')`,
-      [id, user_id]
+      [id, userId]
     );
     if (reg.length === 0) {
       return res.status(400).json({ success: false, message: 'User is not an active participant of this event' });
     }
 
-    const certNo = `KS-CERT-${id}-${user_id}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
-    const url = certificate_url || `/api/certificates/verify/${certNo}`;
+    const certNo = `KS-CERT-${id}-${userId}-${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
+    const url = cleanUrl || `/api/certificates/verify/${certNo}`;
 
     const { rows } = await pool.query(
       `INSERT INTO event_certificates (event_id, user_id, certificate_no, certificate_url)
@@ -95,7 +104,7 @@ export async function generateCertificate(req, res, next) {
        ON CONFLICT (event_id, user_id)
        DO UPDATE SET certificate_url = EXCLUDED.certificate_url, updated_at = NOW()
        RETURNING *`,
-      [id, user_id, certNo, url]
+      [id, userId, certNo, url]
     );
     res.status(201).json({ success: true, data: rows[0] });
   } catch (err) {
@@ -123,7 +132,7 @@ export async function getMyCertificates(req, res, next) {
 
 export async function getEventCertificates(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'event ID');
     const { rows } = await pool.query(
       `SELECT c.*, u.first_name, u.last_name, u.email
        FROM event_certificates c

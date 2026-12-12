@@ -1,4 +1,151 @@
 import pool from '../config/db.js';
+import {
+  optionalTrimmedString,
+  parseIsoDateOnly,
+  parseNonNegativeNumber,
+  parseOptionalInt,
+  parsePositiveInt,
+  parsePositiveIntId,
+  parseValidDate,
+  requireTrimmedString,
+  validateEnum,
+  validateOptionalUrl,
+  validationError,
+} from '../utils/validators.js';
+
+const GENDER_CATEGORIES = ['All', 'Male', 'Female', 'Mixed'];
+const PARTICIPATION_TYPES = ['Individual', 'Team', 'Both'];
+const EVENT_STATUSES = ['Draft', 'Pending Approval', 'Upcoming', 'Ongoing', 'Completed', 'Cancelled', 'Rejected'];
+
+function validateEventPayload(body, existing = null) {
+  const b = body || {};
+  const subcatId =
+    b.event_subcat_id !== undefined
+      ? parsePositiveIntId(b.event_subcat_id, 'event_subcat_id')
+      : existing
+        ? existing.event_subcat_id
+        : parsePositiveIntId(b.event_subcat_id, 'event_subcat_id');
+
+  const eventName =
+    b.event_name !== undefined || !existing
+      ? requireTrimmedString(b.event_name, 'Event name', { min: 3, max: 200 })
+      : existing.event_name;
+
+  const description =
+    b.description !== undefined
+      ? optionalTrimmedString(b.description, 'Description', { max: 5000 })
+      : existing?.description ?? null;
+
+  const bannerUrl =
+    b.banner_url !== undefined
+      ? validateOptionalUrl(b.banner_url, 'Banner URL')
+      : existing?.banner_url ?? null;
+
+  const startDateRaw = b.start_date !== undefined ? b.start_date : existing?.start_date;
+  const endDateRaw = b.end_date !== undefined ? b.end_date : existing?.end_date;
+  const startDate = parseValidDate(startDateRaw, 'Event Start Date');
+  const endDate = parseValidDate(endDateRaw, 'Event End Date');
+  if (endDate < startDate) {
+    throw validationError('Event End Date must be on or after Event Start Date');
+  }
+
+  const regStartRaw =
+    b.registration_start_date !== undefined ? b.registration_start_date : existing?.registration_start_date;
+  const regEndRaw =
+    b.registration_end_date !== undefined ? b.registration_end_date : existing?.registration_end_date;
+  const regStart = parseValidDate(regStartRaw, 'Registration Start Date', { required: false });
+  const regEnd = parseValidDate(regEndRaw, 'Registration End Date', { required: false });
+
+  if (regStart && regEnd && regEnd < regStart) {
+    throw validationError('Registration End Date must be on or after Registration Start Date');
+  }
+  if (regEnd && regEnd > endDate) {
+    throw validationError('Registration End Date cannot be after Event End Date');
+  }
+  if (regStart && regStart > endDate) {
+    throw validationError('Registration Start Date cannot be after Event End Date');
+  }
+
+  const venue =
+    b.venue !== undefined || !existing
+      ? requireTrimmedString(b.venue, 'Venue', { min: 2, max: 500 })
+      : existing.venue;
+  const city =
+    b.city !== undefined || !existing
+      ? requireTrimmedString(b.city, 'City', { min: 2, max: 100 })
+      : existing.city;
+  const state =
+    b.state !== undefined || !existing
+      ? requireTrimmedString(b.state, 'State', { min: 2, max: 100 })
+      : existing.state;
+  const country =
+    b.country !== undefined
+      ? requireTrimmedString(b.country, 'Country', { min: 2, max: 100 })
+      : existing?.country || 'India';
+
+  const maxParticipants =
+    b.max_participants !== undefined || !existing
+      ? parsePositiveInt(b.max_participants, 'Max participants', { required: true, max: 1000000 })
+      : existing.max_participants;
+
+  const minAge =
+    b.min_age !== undefined ? parseOptionalInt(b.min_age, 'Minimum age', { min: 0, max: 120 }) : existing?.min_age ?? null;
+  const maxAge =
+    b.max_age !== undefined ? parseOptionalInt(b.max_age, 'Maximum age', { min: 0, max: 120 }) : existing?.max_age ?? null;
+  if (minAge !== null && maxAge !== null && maxAge < minAge) {
+    throw validationError('Maximum age must be greater than or equal to Minimum age');
+  }
+
+  const genderCategory = validateEnum(
+    b.gender_category !== undefined ? b.gender_category : existing?.gender_category || 'All',
+    GENDER_CATEGORIES,
+    'Gender category'
+  );
+  const participationType = validateEnum(
+    b.participation_type !== undefined ? b.participation_type : existing?.participation_type || 'Individual',
+    PARTICIPATION_TYPES,
+    'Participation type'
+  );
+
+  const entryFee = parseNonNegativeNumber(
+    b.entry_fee !== undefined ? b.entry_fee : existing?.entry_fee,
+    'Entry fee',
+    { defaultValue: 0 }
+  );
+  const targetBudget = parseNonNegativeNumber(
+    b.target_budget !== undefined ? b.target_budget : existing?.target_budget,
+    'Target budget',
+    { defaultValue: 0 }
+  );
+
+  let status = existing?.status || 'Pending Approval';
+  if (existing && existing.approval_status === 'Approved' && b.status !== undefined) {
+    status = validateEnum(b.status, EVENT_STATUSES, 'Event status');
+  }
+
+  return {
+    subcatId,
+    eventName,
+    description,
+    bannerUrl,
+    regStart: regStart ? regStart.toISOString() : null,
+    regEnd: regEnd ? regEnd.toISOString() : null,
+    startDate: startDate.toISOString(),
+    endDate: endDate.toISOString(),
+    venue,
+    city,
+    state,
+    country,
+    maxParticipants,
+    minAge,
+    maxAge,
+    genderCategory,
+    participationType,
+    entryFee,
+    targetBudget,
+    status,
+  };
+}
 
 const BASE_EVENT_SELECT = `
   SELECT e.*,
@@ -45,35 +192,35 @@ export async function listEvents(req, res, next) {
     }
 
     if (approval_status && isAdmin) {
-      params.push(approval_status);
+      params.push(validateEnum(approval_status, ['Pending', 'Approved', 'Rejected'], 'approval_status'));
       conditions.push(`e.approval_status = $${params.length}`);
     }
     if (search) {
-      params.push(`%${search.trim()}%`);
+      params.push(`%${String(search).trim()}%`);
       conditions.push(`(e.event_name ILIKE $${params.length} OR e.venue ILIKE $${params.length} OR e.city ILIKE $${params.length})`);
     }
     if (category_id) {
-      params.push(category_id);
+      params.push(parsePositiveIntId(category_id, 'category_id'));
       conditions.push(`ec.event_cat_id = $${params.length}`);
     }
     if (subcategory_id) {
-      params.push(subcategory_id);
+      params.push(parsePositiveIntId(subcategory_id, 'subcategory_id'));
       conditions.push(`e.event_subcat_id = $${params.length}`);
     }
     if (city) {
-      params.push(`%${city.trim()}%`);
+      params.push(`%${String(city).trim()}%`);
       conditions.push(`e.city ILIKE $${params.length}`);
     }
     if (status) {
-      params.push(status);
+      params.push(validateEnum(status, EVENT_STATUSES, 'status'));
       conditions.push(`e.status = $${params.length}`);
     }
     if (date) {
-      params.push(date);
+      params.push(parseIsoDateOnly(date, 'date', { required: true }));
       conditions.push(`DATE(e.start_date) = $${params.length}`);
     }
     if (max_fee !== undefined && max_fee !== '') {
-      params.push(Number(max_fee));
+      params.push(parseNonNegativeNumber(max_fee, 'max_fee'));
       conditions.push(`e.entry_fee <= $${params.length}`);
     }
 
@@ -116,7 +263,7 @@ export async function listPendingEvents(req, res, next) {
 
 export async function getEventById(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'event ID');
     const { rows } = await pool.query(`${BASE_EVENT_SELECT} WHERE e.event_id = $1`, [id]);
     if (rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Event not found' });
@@ -140,86 +287,67 @@ export async function getEventById(req, res, next) {
 
 export async function createEvent(req, res, next) {
   try {
-    const {
-      event_subcat_id,
-      event_name,
-      description,
-      banner_url,
-      registration_start_date,
-      registration_end_date,
-      start_date,
-      end_date,
-      venue,
-      city,
-      state,
-      country,
-      max_participants,
-      min_age,
-      max_age,
-      gender_category,
-      participation_type,
-      entry_fee,
-      target_budget,
-    } = req.body;
+    const v = validateEventPayload(req.body);
 
-    if (!event_subcat_id || !event_name?.trim() || !start_date || !end_date || !venue?.trim() || !city?.trim() || !state?.trim() || !max_participants) {
-      return res.status(400).json({
-        success: false,
-        message: 'Required fields: event_subcat_id, event_name, start_date, end_date, venue, city, state, max_participants',
-      });
+    const { rows: subcatRows } = await pool.query('SELECT subcat_id FROM event_subcategories WHERE subcat_id = $1', [
+      v.subcatId,
+    ]);
+    if (subcatRows.length === 0) {
+      return res.status(400).json({ success: false, message: 'Selected event subcategory does not exist' });
     }
 
-    if (new Date(end_date) < new Date(start_date)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Event End Date must be on or after Event Start Date',
-      });
-    }
-    if (registration_start_date && registration_end_date && new Date(registration_end_date) < new Date(registration_start_date)) {
-      return res.status(400).json({
-        success: false,
-        message: 'Registration End Date must be on or after Registration Start Date',
-      });
-    }
+    const isAdmin = req.user.roles.includes('Admin');
+    const approvalStatus = isAdmin ? 'Approved' : 'Pending';
+    const initialStatus = isAdmin
+      ? validateEnum(req.body?.status || 'Upcoming', ['Upcoming', 'Ongoing', 'Draft'], 'Event status')
+      : 'Pending Approval';
+    const approvalRemarks = isAdmin ? 'Published by Admin' : null;
+    const approvedBy = isAdmin ? req.user.user_id : null;
+    const approvedAt = isAdmin ? new Date().toISOString() : null;
 
-    // Organizers cannot publish directly: always starts as Pending Approval
+    // Organizers start as Pending Approval; Admin-created events are published immediately
     const { rows } = await pool.query(
       `INSERT INTO events (
         organizer_id, event_subcat_id, event_name, description, banner_url,
         registration_start_date, registration_end_date, start_date, end_date,
         venue, city, state, country, max_participants, min_age, max_age,
         gender_category, participation_type, entry_fee, target_budget,
-        approval_status, status
+        approval_status, status, approval_remarks, approved_by, approved_at
       )
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,'Pending','Pending Approval')
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25)
       RETURNING *`,
       [
         req.user.user_id,
-        event_subcat_id,
-        event_name.trim(),
-        description || null,
-        banner_url || null,
-        registration_start_date || null,
-        registration_end_date || null,
-        start_date,
-        end_date,
-        venue.trim(),
-        city.trim(),
-        state.trim(),
-        country || 'India',
-        Number(max_participants),
-        min_age !== '' && min_age !== undefined && min_age !== null ? Number(min_age) : null,
-        max_age !== '' && max_age !== undefined && max_age !== null ? Number(max_age) : null,
-        gender_category || 'All',
-        participation_type || 'Individual',
-        Number(entry_fee || 0),
-        Number(target_budget || 0),
+        v.subcatId,
+        v.eventName,
+        v.description,
+        v.bannerUrl,
+        v.regStart,
+        v.regEnd,
+        v.startDate,
+        v.endDate,
+        v.venue,
+        v.city,
+        v.state,
+        v.country,
+        v.maxParticipants,
+        v.minAge,
+        v.maxAge,
+        v.genderCategory,
+        v.participationType,
+        v.entryFee,
+        v.targetBudget,
+        approvalStatus,
+        initialStatus,
+        approvalRemarks,
+        approvedBy,
+        approvedAt,
       ]
     );
 
     res.status(201).json({
       success: true,
-      message: 'Event request submitted for admin approval',
+      message: isAdmin ? 'Event created and published to all portals' : 'Event request submitted for admin approval',
       data: rows[0],
     });
   } catch (err) {
@@ -229,7 +357,7 @@ export async function createEvent(req, res, next) {
 
 export async function updateEvent(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'event ID');
     const { rows: existingRows } = await pool.query('SELECT * FROM events WHERE event_id = $1', [id]);
     if (existingRows.length === 0) {
       return res.status(404).json({ success: false, message: 'Event not found' });
@@ -240,7 +368,26 @@ export async function updateEvent(req, res, next) {
       return res.status(403).json({ success: false, message: 'You can only edit your own events' });
     }
 
-    const b = req.body;
+    const v = validateEventPayload(req.body, existing);
+
+    const { rows: subcatRows } = await pool.query('SELECT subcat_id FROM event_subcategories WHERE subcat_id = $1', [
+      v.subcatId,
+    ]);
+    if (subcatRows.length === 0) {
+      return res.status(400).json({ success: false, message: 'Selected event subcategory does not exist' });
+    }
+
+    const { rows: regCountRows } = await pool.query(
+      `SELECT COUNT(*)::int AS active_count FROM event_registrations WHERE event_id = $1 AND status IN ('Registered', 'Attended')`,
+      [id]
+    );
+    if (v.maxParticipants < regCountRows[0].active_count) {
+      return res.status(400).json({
+        success: false,
+        message: `Max participants cannot be less than current registrations (${regCountRows[0].active_count})`,
+      });
+    }
+
     const { rows } = await pool.query(
       `UPDATE events SET
         event_subcat_id = $1,
@@ -267,26 +414,26 @@ export async function updateEvent(req, res, next) {
       WHERE event_id = $21
       RETURNING *`,
       [
-        b.event_subcat_id ?? existing.event_subcat_id,
-        b.event_name?.trim() ?? existing.event_name,
-        b.description !== undefined ? b.description : existing.description,
-        b.banner_url !== undefined ? b.banner_url : existing.banner_url,
-        b.registration_start_date !== undefined ? b.registration_start_date || null : existing.registration_start_date,
-        b.registration_end_date !== undefined ? b.registration_end_date || null : existing.registration_end_date,
-        b.start_date ?? existing.start_date,
-        b.end_date ?? existing.end_date,
-        b.venue?.trim() ?? existing.venue,
-        b.city?.trim() ?? existing.city,
-        b.state?.trim() ?? existing.state,
-        b.country?.trim() ?? existing.country,
-        b.max_participants ? Number(b.max_participants) : existing.max_participants,
-        b.min_age !== undefined ? (b.min_age === '' || b.min_age === null ? null : Number(b.min_age)) : existing.min_age,
-        b.max_age !== undefined ? (b.max_age === '' || b.max_age === null ? null : Number(b.max_age)) : existing.max_age,
-        b.gender_category ?? existing.gender_category,
-        b.participation_type ?? existing.participation_type,
-        b.entry_fee !== undefined ? Number(b.entry_fee) : existing.entry_fee,
-        b.target_budget !== undefined ? Number(b.target_budget) : existing.target_budget,
-        existing.approval_status === 'Approved' && b.status ? b.status : existing.status,
+        v.subcatId,
+        v.eventName,
+        v.description,
+        v.bannerUrl,
+        v.regStart,
+        v.regEnd,
+        v.startDate,
+        v.endDate,
+        v.venue,
+        v.city,
+        v.state,
+        v.country,
+        v.maxParticipants,
+        v.minAge,
+        v.maxAge,
+        v.genderCategory,
+        v.participationType,
+        v.entryFee,
+        v.targetBudget,
+        v.status,
         id,
       ]
     );
@@ -298,7 +445,7 @@ export async function updateEvent(req, res, next) {
 
 export async function deleteEvent(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'event ID');
     const { rows: existingRows } = await pool.query('SELECT organizer_id FROM events WHERE event_id = $1', [id]);
     if (existingRows.length === 0) {
       return res.status(404).json({ success: false, message: 'Event not found' });
@@ -317,8 +464,8 @@ export async function deleteEvent(req, res, next) {
 
 export async function approveEvent(req, res, next) {
   try {
-    const { id } = req.params;
-    const { remarks } = req.body || {};
+    const id = parsePositiveIntId(req.params.id, 'event ID');
+    const remarks = optionalTrimmedString(req.body?.remarks, 'Approval remarks', { max: 1000 }) || 'Approved by Admin';
     const { rows } = await pool.query(
       `UPDATE events
        SET approval_status = 'Approved',
@@ -329,7 +476,7 @@ export async function approveEvent(req, res, next) {
            updated_at = NOW()
        WHERE event_id = $3
        RETURNING *`,
-      [remarks || 'Approved by Admin', req.user.user_id, id]
+      [remarks, req.user.user_id, id]
     );
     if (rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Event not found' });
@@ -342,8 +489,8 @@ export async function approveEvent(req, res, next) {
 
 export async function rejectEvent(req, res, next) {
   try {
-    const { id } = req.params;
-    const { remarks } = req.body || {};
+    const id = parsePositiveIntId(req.params.id, 'event ID');
+    const remarks = optionalTrimmedString(req.body?.remarks, 'Rejection remarks', { max: 1000 }) || 'Rejected by Admin';
     const { rows } = await pool.query(
       `UPDATE events
        SET approval_status = 'Rejected',
@@ -354,7 +501,7 @@ export async function rejectEvent(req, res, next) {
            updated_at = NOW()
        WHERE event_id = $3
        RETURNING *`,
-      [remarks || 'Rejected by Admin', req.user.user_id, id]
+      [remarks, req.user.user_id, id]
     );
     if (rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Event not found' });

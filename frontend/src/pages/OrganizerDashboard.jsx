@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api/client.js';
-import { Alert, EmptyState, Modal, StatCard, StatusBadge } from '../components/UI.jsx';
+import { Alert, EmptyState, FieldError, Modal, StatCard, StatusBadge } from '../components/UI.jsx';
+import { notifyEventsUpdated, subscribeEventsUpdated } from '../utils/eventSync.js';
+import { validateEventForm, validateOptionalText, validateRequiredText, validateUrl } from '../utils/validation.js';
 
 const EMPTY_EVENT = {
   event_name: '',
@@ -28,8 +30,9 @@ const EMPTY_EVENT = {
 const INPUT_CLS =
   'w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-orange-500 focus:outline-none';
 
-export default function OrganizerDashboard({ activeTab }) {
+export default function OrganizerDashboard({ activeTab, dbOnly = false }) {
   const [events, setEvents] = useState([]);
+  const [platformEvents, setPlatformEvents] = useState([]);
   const [categories, setCategories] = useState([]);
   const [reports, setReports] = useState([]);
   const [sponsors, setSponsors] = useState([]);
@@ -47,7 +50,9 @@ export default function OrganizerDashboard({ activeTab }) {
 
   const [eventModalOpen, setEventModalOpen] = useState(false);
   const [editingId, setEditingId] = useState(null);
+  const [editingRegCount, setEditingRegCount] = useState(0);
   const [eventForm, setEventForm] = useState(EMPTY_EVENT);
+  const [eventFieldErrors, setEventFieldErrors] = useState({});
   const [formError, setFormError] = useState('');
   const [feedback, setFeedback] = useState({ type: '', message: '' });
 
@@ -60,13 +65,15 @@ export default function OrganizerDashboard({ activeTab }) {
 
   async function loadBase() {
     try {
-      const [evRes, catRes, repRes, spRes] = await Promise.all([
+      const [evRes, allEvRes, catRes, repRes, spRes] = await Promise.all([
         apiRequest('/api/events?organizer_only=true'),
+        apiRequest('/api/events'),
         apiRequest('/api/event-categories'),
         apiRequest('/api/event-reports'),
         apiRequest('/api/sponsors'),
       ]);
       setEvents(evRes.data);
+      setPlatformEvents(allEvRes.data);
       setCategories(catRes.data);
       setReports(repRes.data);
       setSponsors(spRes.data);
@@ -78,6 +85,10 @@ export default function OrganizerDashboard({ activeTab }) {
   useEffect(() => {
     loadBase();
   }, [activeTab]);
+
+  useEffect(() => {
+    return subscribeEventsUpdated(loadBase);
+  }, []);
 
   async function loadEventWorkspace(ev) {
     setSelectedEvent(ev);
@@ -107,13 +118,17 @@ export default function OrganizerDashboard({ activeTab }) {
 
   function openCreateModal() {
     setEditingId(null);
+    setEditingRegCount(0);
     setEventForm(EMPTY_EVENT);
+    setEventFieldErrors({});
     setFormError('');
     setEventModalOpen(true);
   }
 
   function openEditModal(ev) {
     setEditingId(ev.event_id);
+    setEditingRegCount(Number(ev.registered_count || 0));
+    setEventFieldErrors({});
     setFormError('');
     setEventForm({
       event_name: ev.event_name || '',
@@ -141,30 +156,43 @@ export default function OrganizerDashboard({ activeTab }) {
     setEventModalOpen(true);
   }
 
+  function updateEventField(key, value) {
+    setEventForm((prev) => ({ ...prev, [key]: value }));
+    if (eventFieldErrors[key]) {
+      setEventFieldErrors((prev) => ({ ...prev, [key]: '' }));
+    }
+  }
+
   async function handleSaveEvent(e) {
     e.preventDefault();
     setFormError('');
-    if (new Date(eventForm.end_date) < new Date(eventForm.start_date)) {
-      setFormError('Event End Date must be on or after Event Start Date.');
+    const errs = validateEventForm(eventForm, editingRegCount);
+    if (Object.keys(errs).length > 0) {
+      setEventFieldErrors(errs);
+      setFormError('Please fix the highlighted fields below.');
       return;
     }
-    if (
-      eventForm.registration_start_date &&
-      eventForm.registration_end_date &&
-      new Date(eventForm.registration_end_date) < new Date(eventForm.registration_start_date)
-    ) {
-      setFormError('Registration End Date must be on or after Registration Start Date.');
-      return;
-    }
+    setEventFieldErrors({});
     try {
+      const payload = {
+        ...eventForm,
+        event_name: eventForm.event_name.trim(),
+        description: eventForm.description.trim(),
+        banner_url: eventForm.banner_url.trim(),
+        venue: eventForm.venue.trim(),
+        city: eventForm.city.trim(),
+        state: eventForm.state.trim(),
+        country: eventForm.country.trim(),
+      };
       if (editingId) {
-        await apiRequest(`/api/events/${editingId}`, { method: 'PUT', body: JSON.stringify(eventForm) });
+        await apiRequest(`/api/events/${editingId}`, { method: 'PUT', body: JSON.stringify(payload) });
         setFeedback({ type: 'success', message: 'Event updated successfully' });
       } else {
-        await apiRequest('/api/events', { method: 'POST', body: JSON.stringify(eventForm) });
+        await apiRequest('/api/events', { method: 'POST', body: JSON.stringify(payload) });
         setFeedback({ type: 'success', message: 'Event request submitted for admin approval' });
       }
       setEventModalOpen(false);
+      notifyEventsUpdated();
       loadBase();
     } catch (err) {
       setFormError(err.message);
@@ -186,6 +214,12 @@ export default function OrganizerDashboard({ activeTab }) {
 
   async function handleVolunteerUpdate(assignmentId, requestStatus) {
     const draft = taskDrafts[assignmentId] || {};
+    const roleErr = validateOptionalText(draft.role_label, 'Role label', { max: 100 });
+    const titleErr = validateOptionalText(draft.task_title, 'Task title', { max: 150 });
+    if (roleErr || titleErr) {
+      setFeedback({ type: 'error', message: roleErr || titleErr });
+      return;
+    }
     try {
       await apiRequest(`/api/event-volunteers/${assignmentId}`, {
         method: 'PATCH',
@@ -205,12 +239,26 @@ export default function OrganizerDashboard({ activeTab }) {
 
   async function handleAddSchedule(e) {
     e.preventDefault();
+    const titleErr = validateRequiredText(schedForm.title, 'Session title', { min: 2, max: 200 });
+    if (titleErr) {
+      setFeedback({ type: 'error', message: titleErr });
+      return;
+    }
+    if (!schedForm.start_time || !schedForm.end_time) {
+      setFeedback({ type: 'error', message: 'Schedule start time and end time are required.' });
+      return;
+    }
+    if (new Date(schedForm.end_time) < new Date(schedForm.start_time)) {
+      setFeedback({ type: 'error', message: 'Schedule end time must be on or after start time.' });
+      return;
+    }
     try {
       await apiRequest(`/api/events/${selectedEvent.event_id}/schedules`, {
         method: 'POST',
-        body: JSON.stringify(schedForm),
+        body: JSON.stringify({ ...schedForm, title: schedForm.title.trim() }),
       });
       setSchedForm({ title: '', start_time: '', end_time: '', location: '', description: '' });
+      setFeedback({ type: 'success', message: 'Schedule item added' });
       loadEventWorkspace(selectedEvent);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
@@ -219,12 +267,29 @@ export default function OrganizerDashboard({ activeTab }) {
 
   async function handleAddBudgetItem(e) {
     e.preventDefault();
+    const nameErr = validateRequiredText(budgetItemForm.item_name, 'Item name', { min: 2, max: 150 });
+    if (nameErr) {
+      setFeedback({ type: 'error', message: nameErr });
+      return;
+    }
+    const est = Number(budgetItemForm.estimated_cost || 0);
+    const act = Number(budgetItemForm.actual_cost || 0);
+    const qty = Number(budgetItemForm.quantity);
+    if (!Number.isFinite(est) || est < 0 || !Number.isFinite(act) || act < 0) {
+      setFeedback({ type: 'error', message: 'Estimated and actual costs must be 0 or greater.' });
+      return;
+    }
+    if (!Number.isInteger(qty) || qty < 1) {
+      setFeedback({ type: 'error', message: 'Quantity must be a whole number of at least 1.' });
+      return;
+    }
     try {
       await apiRequest(`/api/events/${selectedEvent.event_id}/budget/items`, {
         method: 'POST',
-        body: JSON.stringify(budgetItemForm),
+        body: JSON.stringify({ ...budgetItemForm, item_name: budgetItemForm.item_name.trim() }),
       });
       setBudgetItemForm({ item_name: '', category: '', estimated_cost: 0, actual_cost: 0, quantity: 1 });
+      setFeedback({ type: 'success', message: 'Budget item added' });
       loadEventWorkspace(selectedEvent);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
@@ -233,12 +298,27 @@ export default function OrganizerDashboard({ activeTab }) {
 
   async function handleLinkSponsor(e) {
     e.preventDefault();
+    if (!sponsorLinkForm.sponsor_id) {
+      setFeedback({ type: 'error', message: 'Please select a sponsor.' });
+      return;
+    }
+    const amt = Number(sponsorLinkForm.sponsorship_amount || 0);
+    if (!Number.isFinite(amt) || amt < 0) {
+      setFeedback({ type: 'error', message: 'Sponsorship amount must be 0 or greater.' });
+      return;
+    }
+    const tierErr = validateOptionalText(sponsorLinkForm.tier, 'Tier', { max: 50 });
+    if (tierErr) {
+      setFeedback({ type: 'error', message: tierErr });
+      return;
+    }
     try {
       await apiRequest(`/api/events/${selectedEvent.event_id}/sponsors`, {
         method: 'POST',
         body: JSON.stringify(sponsorLinkForm),
       });
       setSponsorLinkForm({ sponsor_id: '', sponsorship_amount: 0, tier: 'Gold' });
+      setFeedback({ type: 'success', message: 'Sponsor linked to event' });
       loadEventWorkspace(selectedEvent);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
@@ -247,12 +327,31 @@ export default function OrganizerDashboard({ activeTab }) {
 
   async function handleAddGallery(e) {
     e.preventDefault();
+    if (!galleryForm.image_url.trim()) {
+      setFeedback({ type: 'error', message: 'Image URL is required.' });
+      return;
+    }
+    const urlErr = validateUrl(galleryForm.image_url, 'Image URL');
+    if (urlErr) {
+      setFeedback({ type: 'error', message: urlErr });
+      return;
+    }
+    const capErr = validateOptionalText(galleryForm.caption, 'Caption', { max: 250 });
+    if (capErr) {
+      setFeedback({ type: 'error', message: capErr });
+      return;
+    }
     try {
       await apiRequest(`/api/events/${selectedEvent.event_id}/gallery`, {
         method: 'POST',
-        body: JSON.stringify(galleryForm),
+        body: JSON.stringify({
+          ...galleryForm,
+          image_url: galleryForm.image_url.trim(),
+          caption: galleryForm.caption.trim(),
+        }),
       });
       setGalleryForm({ image_url: '', caption: '', is_banner: false });
+      setFeedback({ type: 'success', message: 'Gallery image added' });
       loadEventWorkspace(selectedEvent);
     } catch (err) {
       setFeedback({ type: 'error', message: err.message });
@@ -261,10 +360,33 @@ export default function OrganizerDashboard({ activeTab }) {
 
   async function handlePublishResult(e) {
     e.preventDefault();
+    if (!resultForm.user_id) {
+      setFeedback({ type: 'error', message: 'Please select a participant.' });
+      return;
+    }
+    const hasRank = resultForm.ranking !== '' && resultForm.ranking !== null && resultForm.ranking !== undefined;
+    if (hasRank && (!Number.isInteger(Number(resultForm.ranking)) || Number(resultForm.ranking) < 1)) {
+      setFeedback({ type: 'error', message: 'Ranking must be a whole number of at least 1.' });
+      return;
+    }
+    if (!hasRank && !resultForm.score.trim()) {
+      setFeedback({ type: 'error', message: 'Provide either a ranking or a score.' });
+      return;
+    }
+    const scoreErr = validateOptionalText(resultForm.score, 'Score', { max: 100 });
+    const catErr = validateRequiredText(resultForm.category, 'Category', { min: 1, max: 100 });
+    if (scoreErr || catErr) {
+      setFeedback({ type: 'error', message: scoreErr || catErr });
+      return;
+    }
     try {
       await apiRequest(`/api/events/${selectedEvent.event_id}/results`, {
         method: 'POST',
-        body: JSON.stringify(resultForm),
+        body: JSON.stringify({
+          ...resultForm,
+          score: resultForm.score.trim(),
+          category: resultForm.category.trim(),
+        }),
       });
       setResultForm({ user_id: '', ranking: 1, score: '', category: 'General', remarks: '' });
       setFeedback({ type: 'success', message: 'Result published' });
@@ -327,30 +449,30 @@ export default function OrganizerDashboard({ activeTab }) {
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               {events.map((ev) => (
-                <div key={ev.event_id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-3">
+                <div key={ev.event_id} className="rounded-2xl border border-border bg-card p-5 shadow-sm space-y-3">
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="font-bold text-slate-900">{ev.event_name}</h3>
-                      <p className="text-xs text-slate-500">{ev.cat_name} / {ev.subcat_name} • {ev.city}</p>
+                      <h3 className="font-bold text-card-foreground">{ev.event_name}</h3>
+                      <p className="text-xs text-muted-foreground">{ev.cat_name} / {ev.subcat_name} • {ev.city}</p>
                     </div>
                     <div className="flex gap-1.5">
                       <StatusBadge status={ev.approval_status} />
                       <StatusBadge status={ev.status} />
                     </div>
                   </div>
-                  <p className="text-xs text-slate-600">
+                  <p className="text-xs text-muted-foreground">
                     {new Date(ev.start_date).toLocaleDateString()} • Slots: {ev.registered_count}/{ev.max_participants} • Fee: ₹{ev.entry_fee}
                   </p>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button
                       onClick={() => loadEventWorkspace(ev)}
-                      className="rounded-xl bg-indigo-50 px-3.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                      className="rounded-xl border border-amber-200 bg-accent px-3.5 py-1.5 text-xs font-semibold text-accent-foreground hover:opacity-90"
                     >
                       Manage Event
                     </button>
                     <button
                       onClick={() => openEditModal(ev)}
-                      className="rounded-xl border border-slate-300 px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                      className="rounded-xl border border-border px-3.5 py-1.5 text-xs font-semibold text-foreground hover:bg-muted"
                     >
                       Edit
                     </button>
@@ -359,6 +481,36 @@ export default function OrganizerDashboard({ activeTab }) {
               ))}
             </div>
           )}
+
+          {/* All Approved Platform Events (including Admin-published events) */}
+          <div className="pt-4 space-y-3">
+            <h3 className="text-base font-bold text-foreground">All Published Platform Events</h3>
+            {platformEvents.length === 0 ? (
+              <EmptyState
+                title="No published events in database"
+                description={dbOnly ? 'Approved events published by Admin or Organizers appear here.' : 'Once an Admin approves or publishes an event, it appears here across all dashboards.'}
+              />
+            ) : (
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                {platformEvents.map((ev) => (
+                  <div key={`pub-${ev.event_id}`} className="rounded-2xl border border-border bg-card p-4 shadow-sm space-y-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h4 className="font-semibold text-card-foreground">{ev.event_name}</h4>
+                        <p className="text-xs text-muted-foreground">
+                          {ev.cat_name} / {ev.subcat_name} • {ev.city} • Host: {ev.organizer_name}
+                        </p>
+                      </div>
+                      <StatusBadge status={ev.status} />
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {new Date(ev.start_date).toLocaleDateString()} • Slots: {ev.registered_count}/{ev.max_participants} • {Number(ev.entry_fee) === 0 ? 'Free' : `₹${ev.entry_fee}`}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -498,10 +650,10 @@ export default function OrganizerDashboard({ activeTab }) {
 
           {workspaceTab === 'schedules' && (
             <div className="space-y-4">
-              <form onSubmit={handleAddSchedule} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-                <input required placeholder="Session title" value={schedForm.title} onChange={(e) => setSchedForm({ ...schedForm, title: e.target.value })} className={INPUT_CLS} />
+              <form noValidate onSubmit={handleAddSchedule} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                <input required maxLength={200} placeholder="Session title *" value={schedForm.title} onChange={(e) => setSchedForm({ ...schedForm, title: e.target.value })} className={INPUT_CLS} />
                 <input required type="datetime-local" value={schedForm.start_time} onChange={(e) => setSchedForm({ ...schedForm, start_time: e.target.value })} className={INPUT_CLS} />
-                <input required type="datetime-local" value={schedForm.end_time} onChange={(e) => setSchedForm({ ...schedForm, end_time: e.target.value })} className={INPUT_CLS} />
+                <input required type="datetime-local" min={schedForm.start_time || undefined} value={schedForm.end_time} onChange={(e) => setSchedForm({ ...schedForm, end_time: e.target.value })} className={INPUT_CLS} />
                 <button className="rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white">Add Schedule</button>
               </form>
               <div className="space-y-2">
@@ -523,11 +675,11 @@ export default function OrganizerDashboard({ activeTab }) {
                 <StatCard label="Actual Spent" value={`₹${budget.total_actual_spent}`} accent="amber" />
                 <StatCard label="Remaining" value={`₹${budget.remaining_budget}`} accent="emerald" />
               </div>
-              <form onSubmit={handleAddBudgetItem} className="grid grid-cols-2 gap-2 sm:grid-cols-6">
-                <input required placeholder="Item name" value={budgetItemForm.item_name} onChange={(e) => setBudgetItemForm({ ...budgetItemForm, item_name: e.target.value })} className={`${INPUT_CLS} sm:col-span-2`} />
-                <input type="number" placeholder="Est. cost" value={budgetItemForm.estimated_cost} onChange={(e) => setBudgetItemForm({ ...budgetItemForm, estimated_cost: e.target.value })} className={INPUT_CLS} />
-                <input type="number" placeholder="Actual cost" value={budgetItemForm.actual_cost} onChange={(e) => setBudgetItemForm({ ...budgetItemForm, actual_cost: e.target.value })} className={INPUT_CLS} />
-                <input type="number" min="1" placeholder="Qty" value={budgetItemForm.quantity} onChange={(e) => setBudgetItemForm({ ...budgetItemForm, quantity: e.target.value })} className={INPUT_CLS} />
+              <form noValidate onSubmit={handleAddBudgetItem} className="grid grid-cols-2 gap-2 sm:grid-cols-6">
+                <input required maxLength={150} placeholder="Item name *" value={budgetItemForm.item_name} onChange={(e) => setBudgetItemForm({ ...budgetItemForm, item_name: e.target.value })} className={`${INPUT_CLS} sm:col-span-2`} />
+                <input type="number" min="0" step="0.01" placeholder="Est. cost" value={budgetItemForm.estimated_cost} onChange={(e) => setBudgetItemForm({ ...budgetItemForm, estimated_cost: e.target.value })} className={INPUT_CLS} />
+                <input type="number" min="0" step="0.01" placeholder="Actual cost" value={budgetItemForm.actual_cost} onChange={(e) => setBudgetItemForm({ ...budgetItemForm, actual_cost: e.target.value })} className={INPUT_CLS} />
+                <input type="number" min="1" step="1" placeholder="Qty" value={budgetItemForm.quantity} onChange={(e) => setBudgetItemForm({ ...budgetItemForm, quantity: e.target.value })} className={INPUT_CLS} />
                 <button className="rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white">Add Item</button>
               </form>
               <div className="space-y-2">
@@ -543,15 +695,15 @@ export default function OrganizerDashboard({ activeTab }) {
 
           {workspaceTab === 'sponsors' && (
             <div className="space-y-4">
-              <form onSubmit={handleLinkSponsor} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+              <form noValidate onSubmit={handleLinkSponsor} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
                 <select required value={sponsorLinkForm.sponsor_id} onChange={(e) => setSponsorLinkForm({ ...sponsorLinkForm, sponsor_id: e.target.value })} className={INPUT_CLS}>
                   <option value="">Select Sponsor</option>
                   {sponsors.map((s) => (
                     <option key={s.sponsor_id} value={s.sponsor_id}>{s.sponsor_name}</option>
                   ))}
                 </select>
-                <input type="number" placeholder="Amount" value={sponsorLinkForm.sponsorship_amount} onChange={(e) => setSponsorLinkForm({ ...sponsorLinkForm, sponsorship_amount: e.target.value })} className={INPUT_CLS} />
-                <input placeholder="Tier (Gold/Silver)" value={sponsorLinkForm.tier} onChange={(e) => setSponsorLinkForm({ ...sponsorLinkForm, tier: e.target.value })} className={INPUT_CLS} />
+                <input type="number" min="0" step="0.01" placeholder="Amount" value={sponsorLinkForm.sponsorship_amount} onChange={(e) => setSponsorLinkForm({ ...sponsorLinkForm, sponsorship_amount: e.target.value })} className={INPUT_CLS} />
+                <input maxLength={50} placeholder="Tier (Gold/Silver)" value={sponsorLinkForm.tier} onChange={(e) => setSponsorLinkForm({ ...sponsorLinkForm, tier: e.target.value })} className={INPUT_CLS} />
                 <button className="rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white">Add Sponsor</button>
               </form>
               <div className="space-y-2">
@@ -567,9 +719,9 @@ export default function OrganizerDashboard({ activeTab }) {
 
           {workspaceTab === 'gallery' && (
             <div className="space-y-4">
-              <form onSubmit={handleAddGallery} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-                <input required placeholder="Image / Cloudinary URL" value={galleryForm.image_url} onChange={(e) => setGalleryForm({ ...galleryForm, image_url: e.target.value })} className={`${INPUT_CLS} sm:col-span-2`} />
-                <input placeholder="Caption" value={galleryForm.caption} onChange={(e) => setGalleryForm({ ...galleryForm, caption: e.target.value })} className={INPUT_CLS} />
+              <form noValidate onSubmit={handleAddGallery} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
+                <input required type="url" placeholder="Image / Cloudinary URL (https://...)" value={galleryForm.image_url} onChange={(e) => setGalleryForm({ ...galleryForm, image_url: e.target.value })} className={`${INPUT_CLS} sm:col-span-2`} />
+                <input maxLength={250} placeholder="Caption" value={galleryForm.caption} onChange={(e) => setGalleryForm({ ...galleryForm, caption: e.target.value })} className={INPUT_CLS} />
                 <button className="rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white">Add Image</button>
               </form>
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -585,16 +737,16 @@ export default function OrganizerDashboard({ activeTab }) {
 
           {workspaceTab === 'results' && (
             <div className="space-y-4">
-              <form onSubmit={handlePublishResult} className="grid grid-cols-1 gap-2 sm:grid-cols-5">
+              <form noValidate onSubmit={handlePublishResult} className="grid grid-cols-1 gap-2 sm:grid-cols-5">
                 <select required value={resultForm.user_id} onChange={(e) => setResultForm({ ...resultForm, user_id: e.target.value })} className={INPUT_CLS}>
                   <option value="">Select Participant</option>
                   {registrations.map((r) => (
                     <option key={r.registration_id} value={r.user_id}>{r.first_name} {r.last_name}</option>
                   ))}
                 </select>
-                <input type="number" min="1" placeholder="Rank" value={resultForm.ranking} onChange={(e) => setResultForm({ ...resultForm, ranking: e.target.value })} className={INPUT_CLS} />
-                <input placeholder="Score / Time" value={resultForm.score} onChange={(e) => setResultForm({ ...resultForm, score: e.target.value })} className={INPUT_CLS} />
-                <input placeholder="Category" value={resultForm.category} onChange={(e) => setResultForm({ ...resultForm, category: e.target.value })} className={INPUT_CLS} />
+                <input type="number" min="1" step="1" placeholder="Rank" value={resultForm.ranking} onChange={(e) => setResultForm({ ...resultForm, ranking: e.target.value })} className={INPUT_CLS} />
+                <input maxLength={100} placeholder="Score / Time" value={resultForm.score} onChange={(e) => setResultForm({ ...resultForm, score: e.target.value })} className={INPUT_CLS} />
+                <input maxLength={100} placeholder="Category" value={resultForm.category} onChange={(e) => setResultForm({ ...resultForm, category: e.target.value })} className={INPUT_CLS} />
                 <button className="rounded-xl bg-orange-600 px-3 py-2 text-xs font-semibold text-white">Publish Result</button>
               </form>
 
@@ -649,56 +801,110 @@ export default function OrganizerDashboard({ activeTab }) {
             <Alert type="error" message={formError} onClose={() => setFormError('')} />
           </div>
         )}
-        <form onSubmit={handleSaveEvent} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <input required placeholder="Event Name" value={eventForm.event_name} onChange={(e) => setEventForm({ ...eventForm, event_name: e.target.value })} className={`${INPUT_CLS} sm:col-span-2`} />
-          <select required value={eventForm.event_cat_id} onChange={(e) => setEventForm({ ...eventForm, event_cat_id: e.target.value, event_subcat_id: '' })} className={INPUT_CLS}>
-            <option value="">Select Category</option>
-            {categories.map((c) => <option key={c.event_cat_id} value={c.event_cat_id}>{c.cat_name}</option>)}
-          </select>
-          <select required value={eventForm.event_subcat_id} onChange={(e) => setEventForm({ ...eventForm, event_subcat_id: e.target.value })} className={INPUT_CLS}>
-            <option value="">Select Subcategory</option>
-            {subcats.map((s) => <option key={s.subcat_id} value={s.subcat_id}>{s.subcat_name}</option>)}
-          </select>
-          <textarea placeholder="Event Description" value={eventForm.description} onChange={(e) => setEventForm({ ...eventForm, description: e.target.value })} className={`${INPUT_CLS} sm:col-span-2`} rows={2} />
-          <input placeholder="Event Banner URL (Cloudinary)" value={eventForm.banner_url} onChange={(e) => setEventForm({ ...eventForm, banner_url: e.target.value })} className={`${INPUT_CLS} sm:col-span-2`} />
+        <form noValidate onSubmit={handleSaveEvent} className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <input required maxLength={200} placeholder="Event Name *" value={eventForm.event_name} onChange={(e) => updateEventField('event_name', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.event_name} />
+          </div>
+          <div>
+            <select
+              required
+              value={eventForm.event_cat_id}
+              onChange={(e) => {
+                setEventForm((prev) => ({ ...prev, event_cat_id: e.target.value, event_subcat_id: '' }));
+                setEventFieldErrors((prev) => ({ ...prev, event_cat_id: '', event_subcat_id: '' }));
+              }}
+              className={INPUT_CLS}
+            >
+              <option value="">Select Category *</option>
+              {categories.map((c) => <option key={c.event_cat_id} value={c.event_cat_id}>{c.cat_name}</option>)}
+            </select>
+            <FieldError error={eventFieldErrors.event_cat_id} />
+          </div>
+          <div>
+            <select required value={eventForm.event_subcat_id} onChange={(e) => updateEventField('event_subcat_id', e.target.value)} className={INPUT_CLS}>
+              <option value="">Select Subcategory *</option>
+              {subcats.map((s) => <option key={s.subcat_id} value={s.subcat_id}>{s.subcat_name}</option>)}
+            </select>
+            <FieldError error={eventFieldErrors.event_subcat_id} />
+          </div>
+          <div className="sm:col-span-2">
+            <textarea maxLength={5000} placeholder="Event Description" value={eventForm.description} onChange={(e) => updateEventField('description', e.target.value)} className={INPUT_CLS} rows={2} />
+            <FieldError error={eventFieldErrors.description} />
+          </div>
+          <div className="sm:col-span-2">
+            <input type="url" placeholder="Event Banner URL (https://...)" value={eventForm.banner_url} onChange={(e) => updateEventField('banner_url', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.banner_url} />
+          </div>
           <div>
             <label className="text-xs font-medium text-slate-600">Registration Start</label>
-            <input type="datetime-local" value={eventForm.registration_start_date} onChange={(e) => setEventForm({ ...eventForm, registration_start_date: e.target.value })} className={INPUT_CLS} />
+            <input type="datetime-local" value={eventForm.registration_start_date} onChange={(e) => updateEventField('registration_start_date', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.registration_start_date} />
           </div>
           <div>
             <label className="text-xs font-medium text-slate-600">Registration End</label>
-            <input type="datetime-local" value={eventForm.registration_end_date} onChange={(e) => setEventForm({ ...eventForm, registration_end_date: e.target.value })} className={INPUT_CLS} />
+            <input type="datetime-local" min={eventForm.registration_start_date || undefined} value={eventForm.registration_end_date} onChange={(e) => updateEventField('registration_end_date', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.registration_end_date} />
           </div>
           <div>
             <label className="text-xs font-medium text-slate-600">Event Start Date *</label>
-            <input required type="datetime-local" value={eventForm.start_date} onChange={(e) => setEventForm({ ...eventForm, start_date: e.target.value })} className={INPUT_CLS} />
+            <input required type="datetime-local" value={eventForm.start_date} onChange={(e) => updateEventField('start_date', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.start_date} />
           </div>
           <div>
             <label className="text-xs font-medium text-slate-600">Event End Date *</label>
-            <input required type="datetime-local" value={eventForm.end_date} onChange={(e) => setEventForm({ ...eventForm, end_date: e.target.value })} className={INPUT_CLS} />
+            <input required type="datetime-local" min={eventForm.start_date || undefined} value={eventForm.end_date} onChange={(e) => updateEventField('end_date', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.end_date} />
           </div>
-          <input required placeholder="Venue *" value={eventForm.venue} onChange={(e) => setEventForm({ ...eventForm, venue: e.target.value })} className={INPUT_CLS} />
-          <input required placeholder="City *" value={eventForm.city} onChange={(e) => setEventForm({ ...eventForm, city: e.target.value })} className={INPUT_CLS} />
-          <input required placeholder="State *" value={eventForm.state} onChange={(e) => setEventForm({ ...eventForm, state: e.target.value })} className={INPUT_CLS} />
-          <input required placeholder="Country" value={eventForm.country} onChange={(e) => setEventForm({ ...eventForm, country: e.target.value })} className={INPUT_CLS} />
-          <input required type="number" min="1" placeholder="Max Participants *" value={eventForm.max_participants} onChange={(e) => setEventForm({ ...eventForm, max_participants: e.target.value })} className={INPUT_CLS} />
+          <div>
+            <input required maxLength={500} placeholder="Venue *" value={eventForm.venue} onChange={(e) => updateEventField('venue', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.venue} />
+          </div>
+          <div>
+            <input required maxLength={100} placeholder="City *" value={eventForm.city} onChange={(e) => updateEventField('city', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.city} />
+          </div>
+          <div>
+            <input required maxLength={100} placeholder="State *" value={eventForm.state} onChange={(e) => updateEventField('state', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.state} />
+          </div>
+          <div>
+            <input required maxLength={100} placeholder="Country *" value={eventForm.country} onChange={(e) => updateEventField('country', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.country} />
+          </div>
+          <div>
+            <input required type="number" min={Math.max(1, editingRegCount)} step="1" placeholder="Max Participants *" value={eventForm.max_participants} onChange={(e) => updateEventField('max_participants', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.max_participants} />
+          </div>
           <div className="grid grid-cols-2 gap-2">
-            <input type="number" min="0" placeholder="Min Age" value={eventForm.min_age} onChange={(e) => setEventForm({ ...eventForm, min_age: e.target.value })} className={INPUT_CLS} />
-            <input type="number" min="0" placeholder="Max Age" value={eventForm.max_age} onChange={(e) => setEventForm({ ...eventForm, max_age: e.target.value })} className={INPUT_CLS} />
+            <div>
+              <input type="number" min="0" max="120" step="1" placeholder="Min Age" value={eventForm.min_age} onChange={(e) => updateEventField('min_age', e.target.value)} className={INPUT_CLS} />
+              <FieldError error={eventFieldErrors.min_age} />
+            </div>
+            <div>
+              <input type="number" min="0" max="120" step="1" placeholder="Max Age" value={eventForm.max_age} onChange={(e) => updateEventField('max_age', e.target.value)} className={INPUT_CLS} />
+              <FieldError error={eventFieldErrors.max_age} />
+            </div>
           </div>
-          <select value={eventForm.gender_category} onChange={(e) => setEventForm({ ...eventForm, gender_category: e.target.value })} className={INPUT_CLS}>
+          <select value={eventForm.gender_category} onChange={(e) => updateEventField('gender_category', e.target.value)} className={INPUT_CLS}>
             <option value="All">All Genders</option>
             <option value="Male">Male</option>
             <option value="Female">Female</option>
             <option value="Mixed">Mixed</option>
           </select>
-          <select value={eventForm.participation_type} onChange={(e) => setEventForm({ ...eventForm, participation_type: e.target.value })} className={INPUT_CLS}>
+          <select value={eventForm.participation_type} onChange={(e) => updateEventField('participation_type', e.target.value)} className={INPUT_CLS}>
             <option value="Individual">Individual</option>
             <option value="Team">Team</option>
             <option value="Both">Both</option>
           </select>
-          <input type="number" min="0" placeholder="Entry Fee (₹)" value={eventForm.entry_fee} onChange={(e) => setEventForm({ ...eventForm, entry_fee: e.target.value })} className={INPUT_CLS} />
-          <input type="number" min="0" placeholder="Target Budget (₹)" value={eventForm.target_budget} onChange={(e) => setEventForm({ ...eventForm, target_budget: e.target.value })} className={INPUT_CLS} />
+          <div>
+            <input type="number" min="0" step="0.01" placeholder="Entry Fee (₹)" value={eventForm.entry_fee} onChange={(e) => updateEventField('entry_fee', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.entry_fee} />
+          </div>
+          <div>
+            <input type="number" min="0" step="0.01" placeholder="Target Budget (₹)" value={eventForm.target_budget} onChange={(e) => updateEventField('target_budget', e.target.value)} className={INPUT_CLS} />
+            <FieldError error={eventFieldErrors.target_budget} />
+          </div>
           <button type="submit" className="rounded-xl bg-orange-600 py-2.5 text-sm font-bold text-white hover:bg-orange-500 sm:col-span-2">
             {editingId ? 'Save Changes' : 'Submit Event Request'}
           </button>

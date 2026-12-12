@@ -126,7 +126,9 @@ export function authorize(...allowedRoles) {
 }
 
 export function errorHandler(err, req, res, next) {
-  console.error('API Error:', err);
+  if (!err.status || err.status >= 500) {
+    console.error('API Error:', err);
+  }
   if (err.code === '23505') {
     return res.status(409).json({ success: false, message: 'Duplicate record violates a unique constraint' });
   }
@@ -135,6 +137,9 @@ export function errorHandler(err, req, res, next) {
   }
   if (err.code === '23514') {
     return res.status(400).json({ success: false, message: 'Input violates a database check constraint' });
+  }
+  if (err.code === '22P02' || err.code === '22001' || err.code === '23502') {
+    return res.status(400).json({ success: false, message: 'Invalid or out-of-range input value' });
   }
   const status = err.status || 500;
   res.status(status).json({

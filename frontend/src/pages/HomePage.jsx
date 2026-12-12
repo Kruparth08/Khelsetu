@@ -1,16 +1,19 @@
 import { useEffect, useState } from 'react';
 import { apiRequest } from '../api/client.js';
-import { Modal, StatusBadge } from '../components/UI.jsx';
+import { EyeIcon, SearchIcon } from '../components/Icons.jsx';
+import { EmptyState, Modal, StatusBadge } from '../components/UI.jsx';
 import { DUMMY_EVENTS, LANDING_CATEGORIES } from '../data/dummyEvents.js';
+import { subscribeEventsUpdated } from '../utils/eventSync.js';
 
-export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
+export default function HomePage({ onNavigateAuth, onGoDashboard, user, dbOnly = false, externalSearch = '' }) {
   const [liveEvents, setLiveEvents] = useState([]);
+  const [liveCategories, setLiveCategories] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [cityQuery, setCityQuery] = useState('');
   const [detailEvent, setDetailEvent] = useState(null);
 
-  useEffect(() => {
+  function loadPublicData() {
     apiRequest('/api/events')
       .then((res) => {
         if (Array.isArray(res.data)) {
@@ -18,21 +21,46 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
         }
       })
       .catch(() => {
-        // Fallback smoothly to dummy events if API is unavailable
+        // Fallback smoothly to dummy events if API is unavailable (when dbOnly is off)
       });
-  }, []);
 
-  const usingDummy = liveEvents.length === 0;
-  const sourceEvents = usingDummy ? DUMMY_EVENTS : liveEvents;
+    apiRequest('/api/event-categories')
+      .then((res) => {
+        if (Array.isArray(res.data)) {
+          setLiveCategories(res.data);
+        }
+      })
+      .catch(() => {});
+  }
+
+  useEffect(() => {
+    loadPublicData();
+    return subscribeEventsUpdated(loadPublicData);
+  }, [user]);
+
+  const usingDummy = !dbOnly && liveEvents.length === 0;
+  const sourceEvents = dbOnly ? liveEvents : usingDummy ? DUMMY_EVENTS : liveEvents;
+  const activeSearch = (searchQuery || externalSearch).trim().toLowerCase();
+
+  const categoryCards = dbOnly
+    ? liveCategories.map((c) => ({
+        name: c.cat_name,
+        tagline:
+          c.description ||
+          `${(c.subcategories || []).length} subcategor${(c.subcategories || []).length === 1 ? 'y' : 'ies'}`,
+        badge: 'Database',
+      }))
+    : LANDING_CATEGORIES;
 
   const filteredEvents = sourceEvents.filter((ev) => {
     const matchesCat =
       selectedCategory === 'All' ||
       (ev.cat_name || '').toLowerCase() === selectedCategory.toLowerCase();
     const matchesSearch =
-      !searchQuery.trim() ||
-      ev.event_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (ev.subcat_name || '').toLowerCase().includes(searchQuery.toLowerCase());
+      !activeSearch ||
+      ev.event_name.toLowerCase().includes(activeSearch) ||
+      (ev.subcat_name || '').toLowerCase().includes(activeSearch) ||
+      (ev.cat_name || '').toLowerCase().includes(activeSearch);
     const matchesCity =
       !cityQuery.trim() ||
       (ev.city || '').toLowerCase().includes(cityQuery.toLowerCase());
@@ -44,47 +72,49 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
   }
 
   return (
-    <div className="space-y-12 pb-12">
-      {/* Hero Section */}
+    <div className="space-y-14 pb-12">
+      {/* Bloom-inspired Clean Editorial Hero Section */}
       <section
         id="home-hero"
-        className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-indigo-950 via-indigo-900 to-orange-600 px-6 py-12 text-white shadow-xl md:px-12 md:py-16"
+        className="rounded-3xl border border-border bg-muted/60 px-6 py-12 text-center shadow-sm md:px-12 md:py-16"
       >
-        <div className="max-w-3xl space-y-4">
-          <span className="inline-flex items-center gap-2 rounded-full bg-white/15 px-3.5 py-1 text-xs font-bold uppercase tracking-wider text-orange-200 backdrop-blur">
+        <div className="mx-auto max-w-3xl space-y-4">
+          <span className="inline-flex items-center gap-2 rounded-full border border-amber-200 bg-accent px-3.5 py-1 text-xs font-semibold text-accent-foreground">
             India&apos;s Sports Event Calendar &amp; Management Hub
           </span>
-          <h1 className="text-3xl font-extrabold tracking-tight sm:text-5xl">
-            Every Race, Tournament &amp; Championship Starts Here
+          <h1 className="text-4xl font-semibold tracking-tight text-primary text-balance lg:leading-[1.1] xl:text-5xl xl:tracking-tighter">
+            Step Into Competition
           </h1>
-          <p className="max-w-2xl text-sm text-indigo-100 sm:text-base">
-            Discover verified sports events across India, register in seconds, volunteer on-ground, or host your own tournament with end-to-end schedules, budgets, and digital certificates.
+          <p className="mx-auto max-w-2xl text-base text-foreground/80 text-balance sm:text-lg">
+            Discover verified marathons, cricket cups, and championships across India — instant registration, volunteer coordination, and digital certificates.
           </p>
 
-          {/* Hero Quick Search Bar */}
-          <div className="mt-6 grid grid-cols-1 gap-2.5 rounded-2xl bg-white p-2.5 text-slate-900 shadow-lg sm:grid-cols-4">
+          {/* Pill Search Bar */}
+          <div className="mx-auto mt-6 grid max-w-2xl grid-cols-1 gap-2 rounded-2xl border border-border bg-card p-2 shadow-md sm:grid-cols-4">
+            <div className="relative sm:col-span-2">
+              <SearchIcon className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input
+                placeholder="Search marathon, cricket, badminton..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="w-full rounded-xl border border-border bg-background py-2.5 pl-10 pr-3 text-sm text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none"
+              />
+            </div>
             <input
-              placeholder="Search marathon, cricket, badminton..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none sm:col-span-2"
-            />
-            <input
-              placeholder="City (e.g. Mumbai, Pune)"
+              placeholder="City (e.g. Mumbai)"
               value={cityQuery}
               onChange={(e) => setCityQuery(e.target.value)}
-              className="rounded-xl border border-slate-200 px-3.5 py-2.5 text-sm focus:border-orange-500 focus:outline-none"
+              className="rounded-xl border border-border bg-background px-3.5 py-2.5 text-sm text-foreground placeholder-muted-foreground focus:border-primary focus:outline-none"
             />
             <button
               onClick={() => scrollToSection('upcoming-events')}
-              className="rounded-xl bg-orange-600 px-5 py-2.5 text-sm font-bold text-white transition hover:bg-orange-500"
+              className="rounded-xl bg-primary px-5 py-2.5 text-sm font-semibold text-primary-foreground shadow-xs transition hover:opacity-90"
             >
               Find Events
             </button>
           </div>
 
-          {/* Quick Trust Highlights */}
-          <div className="flex flex-wrap gap-6 pt-3 text-xs font-semibold text-indigo-100">
+          <div className="flex flex-wrap justify-center gap-6 pt-3 text-xs font-medium text-muted-foreground">
             <span>• Instant Bib &amp; Registration</span>
             <span>• Verified Organizers</span>
             <span>• Volunteer Coordination</span>
@@ -94,73 +124,85 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
       </section>
 
       {/* Sports Categories Section */}
-      <section id="categories" className="space-y-4">
+      <section id="categories" className="space-y-5">
         <div className="flex items-end justify-between">
           <div>
-            <p className="text-xs font-bold uppercase tracking-wider text-orange-600">Browse by Sport</p>
-            <h2 className="text-2xl font-extrabold text-slate-900">Popular Sports Categories</h2>
+            <p className="text-xs font-semibold uppercase tracking-wider text-accent-foreground">Browse by Sport</p>
+            <h2 className="text-2xl font-bold text-foreground">Popular Sports Categories</h2>
           </div>
           {selectedCategory !== 'All' && (
             <button
               onClick={() => setSelectedCategory('All')}
-              className="text-xs font-bold text-orange-600 hover:underline"
+              className="text-xs font-semibold text-accent-foreground hover:underline"
             >
               Show All Categories
             </button>
           )}
         </div>
 
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {LANDING_CATEGORIES.map((cat) => {
-            const active = selectedCategory === cat.name;
-            return (
-              <button
-                key={cat.name}
-                onClick={() => {
-                  setSelectedCategory(active ? 'All' : cat.name);
-                  scrollToSection('upcoming-events');
-                }}
-                className={`rounded-2xl border p-5 text-left transition ${
-                  active
-                    ? 'border-orange-500 bg-orange-50 shadow-md'
-                    : 'border-slate-200 bg-white shadow-sm hover:border-orange-300 hover:shadow'
-                }`}
-              >
-                <span className="inline-block rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
-                  {cat.badge}
-                </span>
-                <h3 className="mt-3 text-lg font-extrabold text-slate-900">{cat.name}</h3>
-                <p className="mt-1 text-xs text-slate-500">{cat.tagline}</p>
-              </button>
-            );
-          })}
-        </div>
+        {categoryCards.length === 0 ? (
+          <EmptyState
+            title="No categories in database"
+            description="Add sports categories from the Admin dashboard."
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {categoryCards.map((cat) => {
+              const active = selectedCategory === cat.name;
+              return (
+                <button
+                  key={cat.name}
+                  onClick={() => {
+                    setSelectedCategory(active ? 'All' : cat.name);
+                    scrollToSection('upcoming-events');
+                  }}
+                  className={`rounded-2xl border p-5 text-left transition-all duration-300 hover:-translate-y-1 hover:shadow-lg ${
+                    active
+                      ? 'border-primary bg-accent shadow-md'
+                      : 'border-border bg-card shadow-sm'
+                  }`}
+                >
+                  <span className="inline-block rounded-full border border-amber-200 bg-accent px-2.5 py-0.5 text-[11px] font-semibold text-accent-foreground">
+                    {cat.badge}
+                  </span>
+                  <h3 className="mt-3 text-lg font-semibold text-card-foreground">{cat.name}</h3>
+                  <p className="mt-1 text-xs text-muted-foreground">{cat.tagline}</p>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </section>
 
-      {/* Upcoming Sports Events (Live DB or Temporary Dummy Data) */}
-      <section id="upcoming-events" className="space-y-5">
+      {/* Upcoming Sports Events (Bloom Card Grid) */}
+      <section id="upcoming-events" className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="flex items-center gap-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-orange-600">Event Calendar</p>
+              <p className="text-xs font-semibold uppercase tracking-wider text-accent-foreground">Event Calendar</p>
               {usingDummy && (
-                <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-700">
+                <span className="rounded-full border border-amber-200 bg-accent px-2.5 py-0.5 text-[11px] font-semibold text-accent-foreground">
                   Sample Preview Data
                 </span>
               )}
+              {dbOnly && (
+                <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  Live Database Only
+                </span>
+              )}
             </div>
-            <h2 className="text-2xl font-extrabold text-slate-900">Upcoming Sports Events</h2>
+            <h2 className="text-2xl font-bold text-foreground">Upcoming Sports Events</h2>
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {['All', ...LANDING_CATEGORIES.map((c) => c.name)].map((cat) => (
+            {['All', ...categoryCards.map((c) => c.name)].map((cat) => (
               <button
                 key={cat}
                 onClick={() => setSelectedCategory(cat)}
-                className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+                className={`rounded-full px-4 py-1.5 text-xs font-semibold transition ${
                   selectedCategory === cat
-                    ? 'bg-orange-600 text-white shadow-sm'
-                    : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100'
+                    ? 'bg-primary text-primary-foreground shadow-xs'
+                    : 'border border-border bg-card text-foreground/80 hover:bg-muted'
                 }`}
               >
                 {cat}
@@ -169,7 +211,17 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+        {filteredEvents.length === 0 ? (
+          <EmptyState
+            title={dbOnly ? 'No approved events in database' : 'No matching events'}
+            description={
+              dbOnly && liveEvents.length === 0
+                ? 'No approved sports events exist in PostgreSQL yet. Sign in as an Organizer to submit one, or turn off DB Only to view sample events.'
+                : 'Try adjusting your search or category filter.'
+            }
+          />
+        ) : (
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {filteredEvents.map((ev) => {
             const filledPct = Math.min(
               100,
@@ -178,52 +230,76 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
             return (
               <div
                 key={ev.event_id}
-                className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-0.5 hover:shadow-lg"
+                className="group flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-lg"
               >
-                {ev.banner_url ? (
-                  <img src={ev.banner_url} alt={ev.event_name} className="h-36 w-full object-cover" />
-                ) : (
-                  <div className="flex h-32 items-center justify-between bg-gradient-to-br from-orange-500 to-indigo-800 p-5 text-white">
-                    <span className="rounded-full bg-white/20 px-3 py-1 text-xs font-bold uppercase tracking-wider backdrop-blur">
-                      {ev.cat_name} • {ev.subcat_name}
-                    </span>
-                    <span className="rounded-lg bg-black/25 px-2.5 py-1 text-xs font-bold">
-                      {new Date(ev.start_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
-                    </span>
-                  </div>
-                )}
-
-                <div className="flex flex-1 flex-col justify-between p-5 space-y-3">
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="text-base font-bold text-slate-900">{ev.event_name}</h3>
-                      <StatusBadge status={ev.status} />
+                <div className="relative overflow-hidden bg-muted">
+                  {ev.banner_url ? (
+                    <img
+                      src={ev.banner_url}
+                      alt={ev.event_name}
+                      className="h-44 w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-44 flex-col justify-between bg-gradient-to-br from-amber-50 via-muted to-amber-100/70 p-5">
+                      <div className="flex items-center justify-between">
+                        <span className="rounded-full border border-amber-200 bg-white/90 px-3 py-1 text-xs font-semibold text-accent-foreground shadow-2xs">
+                          {ev.cat_name} • {ev.subcat_name}
+                        </span>
+                        <span className="rounded-lg bg-foreground px-2.5 py-1 text-xs font-semibold text-background">
+                          {new Date(ev.start_date).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-muted-foreground">
+                        {ev.city}, {ev.state}
+                      </p>
                     </div>
-                    <p className="mt-1 text-xs font-medium text-slate-600">
-                      {ev.venue}, {ev.city}, {ev.state}
-                    </p>
-                    <p className="mt-2 line-clamp-2 text-xs text-slate-500">{ev.description}</p>
-                  </div>
+                  )}
 
-                  <div>
-                    <div className="mb-1 flex justify-between text-xs">
-                      <span className="font-bold text-orange-600">
-                        {Number(ev.entry_fee) === 0 ? 'Free Entry' : `₹${ev.entry_fee}`}
-                      </span>
-                      <span className="text-slate-500">{ev.available_slots} slots left</span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div className="h-full rounded-full bg-orange-500" style={{ width: `${filledPct}%` }} />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between border-t border-slate-100 pt-3">
-                    <span className="text-xs text-slate-400">
-                      {ev.is_demo ? 'Preview Event' : 'Verified Event'}
-                    </span>
+                  <div className="absolute inset-0 flex items-center justify-center bg-background/60 opacity-0 backdrop-blur-[1px] transition-opacity duration-300 group-hover:opacity-100">
                     <button
                       onClick={() => setDetailEvent(ev)}
-                      className="rounded-xl bg-orange-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-orange-500"
+                      className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground shadow-md transition hover:opacity-95"
+                    >
+                      <EyeIcon className="h-4 w-4" />
+                      Quick View
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-1 flex-col justify-between space-y-3 p-5">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="text-base font-semibold text-card-foreground transition-colors group-hover:text-accent-foreground">
+                        {ev.event_name}
+                      </h3>
+                      <StatusBadge status={ev.status} />
+                    </div>
+                    <p className="mt-1 text-xs font-medium text-muted-foreground">
+                      {ev.venue}, {ev.city}
+                    </p>
+                    <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">{ev.description}</p>
+                  </div>
+
+                  <div>
+                    <div className="mb-1.5 flex justify-between text-xs">
+                      <span className="text-base font-bold text-foreground">
+                        {Number(ev.entry_fee) === 0 ? 'Free Entry' : `₹${ev.entry_fee}`}
+                      </span>
+                      <span className="text-muted-foreground">{ev.available_slots} slots left</span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+                      <div className="h-full rounded-full bg-primary transition-all" style={{ width: `${filledPct}%` }} />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2 border-t border-border pt-3">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span>{ev.is_demo ? 'Preview Event' : 'Verified Event'}</span>
+                      <span>{new Date(ev.start_date).toLocaleDateString()}</span>
+                    </div>
+                    <button
+                      onClick={() => setDetailEvent(ev)}
+                      className="w-full rounded-xl bg-primary py-2.5 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
                     >
                       View Details
                     </button>
@@ -233,15 +309,16 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
             );
           })}
         </div>
+        )}
       </section>
 
       {/* How It Works Section */}
-      <section id="how-it-works" className="space-y-4">
+      <section id="how-it-works" className="space-y-5">
         <div>
-          <p className="text-xs font-bold uppercase tracking-wider text-orange-600">Built for Every Role</p>
-          <h2 className="text-2xl font-extrabold text-slate-900">How KhelSetu Works</h2>
+          <p className="text-xs font-semibold uppercase tracking-wider text-accent-foreground">Built for Every Role</p>
+          <h2 className="text-2xl font-bold text-foreground">How KhelSetu Works</h2>
         </div>
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
           {[
             {
               role: 'For Participants',
@@ -259,12 +336,12 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
               desc: 'Browse open events, request to join, view your assigned tasks & schedules, and log attendance seamlessly.',
             },
           ].map((card) => (
-            <div key={card.role} className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-              <span className="rounded-full bg-orange-50 px-2.5 py-1 text-xs font-bold text-orange-600">
+            <div key={card.role} className="rounded-2xl border border-border bg-card p-6 shadow-sm transition hover:shadow-md">
+              <span className="rounded-full border border-amber-200 bg-accent px-2.5 py-1 text-xs font-semibold text-accent-foreground">
                 {card.role}
               </span>
-              <h3 className="mt-3 text-lg font-bold text-slate-900">{card.title}</h3>
-              <p className="mt-2 text-xs leading-relaxed text-slate-600">{card.desc}</p>
+              <h3 className="mt-3 text-lg font-semibold text-card-foreground">{card.title}</h3>
+              <p className="mt-2 text-xs leading-relaxed text-muted-foreground">{card.desc}</p>
             </div>
           ))}
         </div>
@@ -273,25 +350,25 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
       {/* Organizer CTA Banner */}
       <section
         id="for-organizers"
-        className="flex flex-col items-center justify-between gap-4 rounded-3xl border border-orange-200 bg-gradient-to-r from-orange-50 to-indigo-50 p-8 md:flex-row"
+        className="flex flex-col items-center justify-between gap-4 rounded-3xl border border-amber-200 bg-accent p-8 md:flex-row"
       >
         <div className="max-w-xl">
-          <h3 className="text-xl font-extrabold text-slate-900">Ready to Host Your Next Sports Event?</h3>
-          <p className="mt-1 text-sm text-slate-600">
+          <h3 className="text-xl font-bold text-foreground">Ready to Host Your Next Sports Event?</h3>
+          <p className="mt-1 text-sm text-muted-foreground">
             Create an Organizer account to list your marathon, cricket cup, or badminton tournament on KhelSetu.
           </p>
         </div>
         {user ? (
           <button
             onClick={onGoDashboard}
-            className="rounded-xl bg-indigo-700 px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-indigo-600"
+            className="rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-sm transition hover:opacity-90"
           >
             Open My Dashboard
           </button>
         ) : (
           <button
             onClick={onNavigateAuth}
-            className="rounded-xl bg-orange-600 px-6 py-3 text-sm font-bold text-white shadow-sm hover:bg-orange-500"
+            className="rounded-xl bg-primary px-6 py-3 text-sm font-semibold text-primary-foreground shadow-sm transition hover:opacity-90"
           >
             Sign In / Register Now
           </button>
@@ -302,17 +379,17 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
       <Modal open={Boolean(detailEvent)} title={detailEvent?.event_name || ''} onClose={() => setDetailEvent(null)}>
         {detailEvent && (
           <div className="space-y-4 text-sm">
-            <p className="text-slate-700">{detailEvent.description}</p>
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-700">
-              <p><span className="font-semibold text-slate-900">Category:</span> {detailEvent.cat_name} / {detailEvent.subcat_name}</p>
-              <p><span className="font-semibold text-slate-900">Entry Fee:</span> {Number(detailEvent.entry_fee) === 0 ? 'Free' : `₹${detailEvent.entry_fee}`}</p>
-              <p><span className="font-semibold text-slate-900">Venue:</span> {detailEvent.venue}, {detailEvent.city}</p>
-              <p><span className="font-semibold text-slate-900">Available Slots:</span> {detailEvent.available_slots} / {detailEvent.max_participants}</p>
-              <p><span className="font-semibold text-slate-900">Start:</span> {new Date(detailEvent.start_date).toLocaleString()}</p>
-              <p><span className="font-semibold text-slate-900">End:</span> {new Date(detailEvent.end_date).toLocaleString()}</p>
+            <p className="text-foreground/80">{detailEvent.description}</p>
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-border bg-muted p-4 text-xs text-foreground/80">
+              <p><span className="font-semibold text-foreground">Category:</span> {detailEvent.cat_name} / {detailEvent.subcat_name}</p>
+              <p><span className="font-semibold text-foreground">Entry Fee:</span> {Number(detailEvent.entry_fee) === 0 ? 'Free' : `₹${detailEvent.entry_fee}`}</p>
+              <p><span className="font-semibold text-foreground">Venue:</span> {detailEvent.venue}, {detailEvent.city}</p>
+              <p><span className="font-semibold text-foreground">Available Slots:</span> {detailEvent.available_slots} / {detailEvent.max_participants}</p>
+              <p><span className="font-semibold text-foreground">Start:</span> {new Date(detailEvent.start_date).toLocaleString()}</p>
+              <p><span className="font-semibold text-foreground">End:</span> {new Date(detailEvent.end_date).toLocaleString()}</p>
             </div>
             {detailEvent.is_demo ? (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              <div className="rounded-xl border border-amber-200 bg-accent p-3 text-xs text-accent-foreground">
                 This is temporary sample preview data. Sign in as an Organizer to create live events and have an Admin approve them!
               </div>
             ) : null}
@@ -325,7 +402,7 @@ export default function HomePage({ onNavigateAuth, onGoDashboard, user }) {
                   onNavigateAuth?.();
                 }
               }}
-              className="w-full rounded-xl bg-orange-600 py-2.5 text-sm font-bold text-white hover:bg-orange-500"
+              className="w-full rounded-xl bg-primary py-2.5 text-sm font-semibold text-primary-foreground transition hover:opacity-90"
             >
               {user ? 'Go to Dashboard to Register' : 'Sign In / Register to Participate'}
             </button>

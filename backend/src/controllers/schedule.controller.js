@@ -1,8 +1,14 @@
 import pool from '../config/db.js';
+import {
+  optionalTrimmedString,
+  parsePositiveIntId,
+  parseValidDate,
+  requireTrimmedString,
+} from '../utils/validators.js';
 
 export async function getEventSchedules(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'event ID');
     const { rows } = await pool.query(
       'SELECT * FROM event_schedules WHERE event_id = $1 ORDER BY start_time ASC',
       [id]
@@ -15,11 +21,16 @@ export async function getEventSchedules(req, res, next) {
 
 export async function createEventSchedule(req, res, next) {
   try {
-    const { id } = req.params;
-    const { title, description, start_time, end_time, location } = req.body;
-    if (!title?.trim() || !start_time || !end_time) {
-      return res.status(400).json({ success: false, message: 'title, start_time, and end_time are required' });
+    const id = parsePositiveIntId(req.params.id, 'event ID');
+    const { title, description, start_time, end_time, location } = req.body || {};
+    const cleanTitle = requireTrimmedString(title, 'Schedule title', { min: 2, max: 200 });
+    const startDt = parseValidDate(start_time, 'Start time');
+    const endDt = parseValidDate(end_time, 'End time');
+    if (endDt < startDt) {
+      return res.status(400).json({ success: false, message: 'Schedule end time must be on or after start time' });
     }
+    const cleanDesc = optionalTrimmedString(description, 'Description', { max: 2000 });
+    const cleanLoc = optionalTrimmedString(location, 'Location', { max: 200 });
 
     const { rows: ev } = await pool.query('SELECT organizer_id FROM events WHERE event_id = $1', [id]);
     if (ev.length === 0) return res.status(404).json({ success: false, message: 'Event not found' });
@@ -31,7 +42,7 @@ export async function createEventSchedule(req, res, next) {
       `INSERT INTO event_schedules (event_id, title, description, start_time, end_time, location)
        VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [id, title.trim(), description || null, start_time, end_time, location || null]
+      [id, cleanTitle, cleanDesc, startDt.toISOString(), endDt.toISOString(), cleanLoc]
     );
     res.status(201).json({ success: true, data: rows[0] });
   } catch (err) {
@@ -41,7 +52,7 @@ export async function createEventSchedule(req, res, next) {
 
 export async function updateEventSchedule(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'schedule ID');
     const { rows: existing } = await pool.query(
       `SELECT s.*, e.organizer_id
        FROM event_schedules s
@@ -54,20 +65,25 @@ export async function updateEventSchedule(req, res, next) {
       return res.status(403).json({ success: false, message: 'Access denied' });
     }
 
-    const { title, description, start_time, end_time, location } = req.body;
+    const { title, description, start_time, end_time, location } = req.body || {};
+    const cleanTitle =
+      title !== undefined ? requireTrimmedString(title, 'Schedule title', { min: 2, max: 200 }) : existing[0].title;
+    const startDt = parseValidDate(start_time ?? existing[0].start_time, 'Start time');
+    const endDt = parseValidDate(end_time ?? existing[0].end_time, 'End time');
+    if (endDt < startDt) {
+      return res.status(400).json({ success: false, message: 'Schedule end time must be on or after start time' });
+    }
+    const cleanDesc =
+      description !== undefined ? optionalTrimmedString(description, 'Description', { max: 2000 }) : existing[0].description;
+    const cleanLoc =
+      location !== undefined ? optionalTrimmedString(location, 'Location', { max: 200 }) : existing[0].location;
+
     const { rows } = await pool.query(
       `UPDATE event_schedules
        SET title = $1, description = $2, start_time = $3, end_time = $4, location = $5, updated_at = NOW()
        WHERE schedule_id = $6
        RETURNING *`,
-      [
-        title?.trim() ?? existing[0].title,
-        description !== undefined ? description : existing[0].description,
-        start_time ?? existing[0].start_time,
-        end_time ?? existing[0].end_time,
-        location !== undefined ? location : existing[0].location,
-        id,
-      ]
+      [cleanTitle, cleanDesc, startDt.toISOString(), endDt.toISOString(), cleanLoc, id]
     );
     res.json({ success: true, data: rows[0] });
   } catch (err) {
@@ -77,7 +93,7 @@ export async function updateEventSchedule(req, res, next) {
 
 export async function deleteEventSchedule(req, res, next) {
   try {
-    const { id } = req.params;
+    const id = parsePositiveIntId(req.params.id, 'schedule ID');
     const { rows: existing } = await pool.query(
       `SELECT e.organizer_id
        FROM event_schedules s
