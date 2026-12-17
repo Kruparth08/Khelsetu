@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+client/.env
+client/.env.*
+!client/.env.example
+server/.env
+server/.env.*
+!server/.env.example
+
+# Build & tool caches
+dist/
+build/
+client/dist/
+client/build/
+.vite/
+client/.vite/
+coverage/
+.eslintcache
+*.tsbuildinfo
+
+# User uploads & generated runtime files
+uploads/
+server/uploads/
+tmp/
+temp/
+
+# Logs & OS files
+logs/
+*.log
+*.pid
+.DS_Store
+Thumbs.db
+
+# Prisma generated artifacts (keep schema & migrations)
+server/src/generated/

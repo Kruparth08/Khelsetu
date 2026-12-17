@@ -1,0 +1,15 @@
+{
+  "name": "khelsetu",
+  "version": "1.0.0",
+  "private": true,
+  "description": "KhelSetu — Sports Event Management Platform (Phase 1 Foundation)",
+  "scripts": {
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "build:client": "npm --prefix client run build",
+    "prisma:generate": "npm --prefix server run prisma:generate",
+    "prisma:migrate": "npm --prefix server run prisma:migrate",
+    "prisma:seed": "npm --prefix server run prisma:seed",
+    "check:server": "npm --prefix server run check"
+  }
+}

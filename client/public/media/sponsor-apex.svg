@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 80">
+  <rect width="260" height="80" rx="12" fill="#f8fafc" stroke="#e2e8f0"/>
+  <polygon points="42,18 62,58 22,58" fill="#d97706"/>
+  <text x="72" y="46" fill="#0f172a" font-family="Inter, sans-serif" font-size="18" font-weight="700">Apex Physio</text>
+</svg>

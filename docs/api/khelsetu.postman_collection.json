@@ -1,0 +1,237 @@
+{
+  "info": {
+    "_postman_id": "9b2a4f5e-3d7a-4b11-9c01-khelsetu0003",
+    "name": "KhelSetu Phase 1 — Foundation, Auth & Public API",
+    "description": "Foundation health, Phase 2 Auth/RBAC, and Phase 3 Public Website & Visitor discovery endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "1. Foundation Health",
+      "item": [
+        {
+          "name": "API Health Check",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/health", "host": ["{{baseUrl}}"], "path": ["api", "health"] }
+          }
+        },
+        {
+          "name": "Database Readiness Probe",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/health/db", "host": ["{{baseUrl}}"], "path": ["api", "health", "db"] }
+          }
+        },
+        {
+          "name": "Zod Validation Echo",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"message\": \"KhelSetu API check\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/health/validate-test", "host": ["{{baseUrl}}"], "path": ["api", "health", "validate-test"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Authentication",
+      "item": [
+        {
+          "name": "Register User",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Neha\",\n  \"lastName\": \"Desai\",\n  \"email\": \"neha@example.com\",\n  \"phoneNo\": \"+919876543210\",\n  \"role\": \"Participant\",\n  \"password\": \"Athlete@123\",\n  \"confirmPassword\": \"Athlete@123\",\n  \"acceptTerms\": true\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/register", "host": ["{{baseUrl}}"], "path": ["api", "auth", "register"] }
+          }
+        },
+        {
+          "name": "Login (Sets HttpOnly Cookies)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"admin@khelsetu.in\",\n  \"password\": \"KhelSetu@123\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/login", "host": ["{{baseUrl}}"], "path": ["api", "auth", "login"] }
+          }
+        },
+        {
+          "name": "Get Current User (/me)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/auth/me", "host": ["{{baseUrl}}"], "path": ["api", "auth", "me"] }
+          }
+        },
+        {
+          "name": "Refresh Session Token",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/auth/refresh", "host": ["{{baseUrl}}"], "path": ["api", "auth", "refresh"] }
+          }
+        },
+        {
+          "name": "Verify Email",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"token\": \"PASTE_TOKEN\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/verify-email", "host": ["{{baseUrl}}"], "path": ["api", "auth", "verify-email"] }
+          }
+        },
+        {
+          "name": "Forgot Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"participant@khelsetu.in\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/forgot-password", "host": ["{{baseUrl}}"], "path": ["api", "auth", "forgot-password"] }
+          }
+        },
+        {
+          "name": "Reset Password",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"token\": \"PASTE_RESET_TOKEN\",\n  \"password\": \"NewStrong@123\",\n  \"confirmPassword\": \"NewStrong@123\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/auth/reset-password", "host": ["{{baseUrl}}"], "path": ["api", "auth", "reset-password"] }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/auth/logout", "host": ["{{baseUrl}}"], "path": ["api", "auth", "logout"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Profile & Admin RBAC",
+      "item": [
+        {
+          "name": "Get My Profile",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/users/profile", "host": ["{{baseUrl}}"], "path": ["api", "users", "profile"] }
+          }
+        },
+        {
+          "name": "List Users (Admin)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/admin/users?page=1&limit=20", "host": ["{{baseUrl}}"], "path": ["api", "admin", "users"] }
+          }
+        },
+        {
+          "name": "List Audit Logs (Admin)",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/admin/audit-logs?page=1&limit=20", "host": ["{{baseUrl}}"], "path": ["api", "admin", "audit-logs"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Public Website & Visitor Discovery",
+      "item": [
+        {
+          "name": "Get Homepage Bundle",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/public/home", "host": ["{{baseUrl}}"], "path": ["api", "public", "home"] }
+          }
+        },
+        {
+          "name": "List Active Sports Categories",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/public/categories", "host": ["{{baseUrl}}"], "path": ["api", "public", "categories"] }
+          }
+        },
+        {
+          "name": "Search & Filter Published Events",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/api/public/events?pricing=all&sort=upcoming&page=1&limit=9",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "public", "events"],
+              "query": [
+                { "key": "pricing", "value": "all" },
+                { "key": "sort", "value": "upcoming" },
+                { "key": "page", "value": "1" },
+                { "key": "limit", "value": "9" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "Get Event Details by Slug",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/public/events/sabarmati-dawn-half-marathon-2027", "host": ["{{baseUrl}}"], "path": ["api", "public", "events", "sabarmati-dawn-half-marathon-2027"] }
+          }
+        },
+        {
+          "name": "List Published Blogs",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/public/blogs", "host": ["{{baseUrl}}"], "path": ["api", "public", "blogs"] }
+          }
+        },
+        {
+          "name": "Get Blog Article Details",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/public/blogs/preparing-safely-for-first-half-marathon", "host": ["{{baseUrl}}"], "path": ["api", "public", "blogs", "preparing-safely-for-first-half-marathon"] }
+          }
+        },
+        {
+          "name": "List Public Gallery Albums & Media",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/public/gallery", "host": ["{{baseUrl}}"], "path": ["api", "public", "gallery"] }
+          }
+        },
+        {
+          "name": "List Sponsors & Partners",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/public/sponsors", "host": ["{{baseUrl}}"], "path": ["api", "public", "sponsors"] }
+          }
+        },
+        {
+          "name": "List Platform FAQs",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/public/faqs", "host": ["{{baseUrl}}"], "path": ["api", "public", "faqs"] }
+          }
+        },
+        {
+          "name": "Submit Contact Inquiry",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Rohan Patel\",\n  \"email\": \"rohan@example.com\",\n  \"subject\": \"Group entry question\",\n  \"message\": \"Can corporate teams submit multiple squads for Pune T20?\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/public/contact", "host": ["{{baseUrl}}"], "path": ["api", "public", "contact"] }
+          }
+        }
+      ]
+    }
+  ]
+}

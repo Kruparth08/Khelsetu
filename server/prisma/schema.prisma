@@ -1,0 +1,1368 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoleName {
+  Admin
+  Organizer
+  Participant
+  Volunteer
+}
+
+enum UserStatus {
+  Active
+  Inactive
+  Blocked
+}
+
+enum Gender {
+  Male
+  Female
+  Other
+}
+
+enum TokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum ParticipationType {
+  Individual
+  Team
+  Both
+}
+
+enum ApprovalStatus {
+  Draft
+  Pending
+  Approved
+  Rejected
+  ChangesRequested
+}
+
+enum PublicationStatus {
+  Unpublished
+  Published
+  Archived
+}
+
+enum ExecutionStatus {
+  Upcoming
+  Ongoing
+  Completed
+  Cancelled
+}
+
+enum BlogStatus {
+  Draft
+  Published
+  Archived
+}
+
+enum InquiryStatus {
+  New
+  InReview
+  Resolved
+}
+
+enum RegistrationStatus {
+  Pending
+  Confirmed
+  Cancelled
+  Waitlisted
+}
+
+enum AttendanceStatus {
+  NotCheckedIn
+  CheckedIn
+  Absent
+}
+
+enum PaymentStatus {
+  Pending
+  Success
+  Failed
+  Refunded
+}
+
+enum RefundStatus {
+  Requested
+  Approved
+  Processed
+  Rejected
+}
+
+enum VolunteerAssignmentStatus {
+  Applied
+  Invited
+  Assigned
+  Accepted
+  InProgress
+  Completed
+  Declined
+  Rejected
+  Cancelled
+  Reassigned
+}
+
+enum TeamStatus {
+  Draft
+  Submitted
+  Confirmed
+  Cancelled
+}
+
+enum TeamInvitationStatus {
+  Pending
+  Accepted
+  Declined
+  Revoked
+}
+
+enum ExpenseCategory {
+  Venue
+  Equipment
+  StaffAndOfficials
+  VolunteerSupport
+  Marketing
+  Medical
+  Hospitality
+  Awards
+  Technology
+  Miscellaneous
+}
+
+enum ExpensePaymentStatus {
+  Planned
+  Approved
+  Paid
+  Rejected
+}
+
+enum NotificationDeliveryStatus {
+  Delivered
+  Skipped
+  Failed
+  Retrying
+}
+
+model Role {
+  id        BigInt     @id @default(autoincrement()) @map("role_id")
+  name      RoleName   @unique @map("role_name")
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz()
+  userRoles UserRole[]
+
+  @@map("roles")
+}
+
+model User {
+  id              BigInt     @id @default(autoincrement()) @map("user_id")
+  firstName       String     @map("first_name") @db.VarChar(100)
+  lastName        String     @map("last_name") @db.VarChar(100)
+  email           String     @unique @db.VarChar(255)
+  phoneNo         String?    @unique @map("phone_no") @db.VarChar(20)
+  passwordHash    String     @map("password_hash") @db.VarChar(255)
+  gender          Gender?
+  dob             DateTime?  @db.Date
+  address         String?
+  city            String?    @db.VarChar(100)
+  state           String?    @db.VarChar(100)
+  country         String     @default("India") @db.VarChar(100)
+  profilePhoto    String?    @map("profile_photo")
+  status          UserStatus @default(Active)
+  isVerified      Boolean    @default(false) @map("is_verified")
+  emailVerifiedAt DateTime?  @map("email_verified_at") @db.Timestamptz()
+  termsAcceptedAt DateTime?  @map("terms_accepted_at") @db.Timestamptz()
+  deactivatedAt   DateTime?  @map("deactivated_at") @db.Timestamptz()
+  deletedAt       DateTime?  @map("deleted_at") @db.Timestamptz()
+  createdAt       DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime   @updatedAt @map("updated_at") @db.Timestamptz()
+
+  userRoles          UserRole[]
+  authSessions       AuthSession[]
+  authTokens         AuthToken[]
+  organizerProfile   OrganizerProfile?
+  participantProfile ParticipantProfile?
+  volunteerProfile   VolunteerProfile?
+  organizedEvents    Event[]
+  eventApprovals     EventApproval[]
+  registrations      Registration[]
+  payments           Payment[]
+  refundRequests     RefundRequest[]
+  authoredBlogs       BlogPost[]
+  volunteerAssignments VolunteerAssignment[]
+  announcementsAuthored EventAnnouncement[]
+  captainedTeams        EventTeam[]
+  teamMemberships       TeamMember[]
+  teamInvitations       TeamInvitation[]
+  eventResults          EventResult[]
+  certificates          Certificate[]
+  feedbacks             Feedback[]          @relation("FeedbackAuthor")
+  feedbackReplies       Feedback[]                  @relation("FeedbackResponder")
+  refundReviews         RefundRequest[]             @relation("RefundReviewer")
+  registrationHistories RegistrationStatusHistory[]
+  bibHistories          BibAllocationHistory[]      @relation("BibActor")
+  attendanceScans       AttendanceLog[]             @relation("AttendanceScanner")
+  assignedTasks         VolunteerTask[]             @relation("TaskAssigner")
+  scheduleOfficials     EventSchedule[]             @relation("ScheduleOfficial")
+  matchesAsA            TournamentMatch[]           @relation("MatchParticipantA")
+  matchesAsB            TournamentMatch[]           @relation("MatchParticipantB")
+  completedChecklists   EventChecklistItem[]        @relation("ChecklistCompleter")
+  reportedIncidents     EventIncident[]             @relation("IncidentReporter")
+  recordedResults       EventResult[]               @relation("ResultRecorder")
+  resultEdits           ResultEditHistory[]         @relation("ResultEditor")
+  issuedCertificates    Certificate[]               @relation("CertificateIssuer")
+  uploadedMedia         GalleryMedia[]              @relation("MediaUploader")
+  createdExpenses       EventExpense[]              @relation("ExpenseCreator")
+  notifications         Notification[]              @relation("NotificationRecipient")
+  actedNotifications    Notification[]              @relation("NotificationActor")
+  notificationPreference NotificationPreference?
+  submittedInquiries    ContactInquiry[]            @relation("InquiryAuthor")
+  respondedInquiries    ContactInquiry[]            @relation("InquiryResponder")
+  auditLogs             AuditLog[]
+
+  @@index([status])
+  @@map("users")
+}
+
+model UserRole {
+  userId     BigInt   @map("user_id")
+  roleId     BigInt   @map("role_id")
+  assignedAt DateTime @default(now()) @map("assigned_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model AuthSession {
+  id        BigInt    @id @default(autoincrement()) @map("session_id")
+  userId    BigInt    @map("user_id")
+  tokenHash String    @unique @map("token_hash") @db.VarChar(128)
+  userAgent String?   @map("user_agent") @db.VarChar(255)
+  ipAddress String?   @map("ip_address") @db.VarChar(64)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz()
+  revokedAt DateTime? @map("revoked_at") @db.Timestamptz()
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("auth_sessions")
+}
+
+model AuthToken {
+  id        BigInt    @id @default(autoincrement()) @map("token_id")
+  userId    BigInt    @map("user_id")
+  type      TokenType
+  tokenHash String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz()
+  usedAt    DateTime? @map("used_at") @db.Timestamptz()
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([userId, type])
+  @@index([expiresAt])
+  @@map("auth_tokens")
+}
+
+model OrganizerProfile {
+  id                  BigInt   @id @default(autoincrement()) @map("organizer_profile_id")
+  userId              BigInt   @unique @map("user_id")
+  organizationName    String   @map("organization_name") @db.VarChar(150)
+  organizationType    String?  @map("organization_type") @db.VarChar(80)
+  contactPerson       String?  @map("contact_person") @db.VarChar(120)
+  contactEmail        String?  @map("contact_email") @db.VarChar(255)
+  contactPhone        String?  @map("contact_phone") @db.VarChar(20)
+  address             String?
+  website             String?  @db.VarChar(255)
+  logoUrl             String?  @map("logo_url")
+  verificationDocUrl  String?  @map("verification_doc_url")
+  verificationRemarks String?  @map("verification_remarks")
+  payoutAccountName   String?  @map("payout_account_name") @db.VarChar(120)
+  payoutAccountLast4  String?  @map("payout_account_last4") @db.VarChar(10)
+  payoutIfsc          String?  @map("payout_ifsc") @db.VarChar(20)
+  description         String?
+  isApproved          Boolean  @default(false) @map("is_approved")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt           DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@map("organizer_profiles")
+}
+
+model ParticipantProfile {
+  id                    BigInt   @id @default(autoincrement()) @map("participant_profile_id")
+  userId                BigInt   @unique @map("user_id")
+  emergencyContactName  String?  @map("emergency_contact_name") @db.VarChar(120)
+  emergencyContactPhone String?  @map("emergency_contact_phone") @db.VarChar(20)
+  bloodGroup            String?  @map("blood_group") @db.VarChar(10)
+  medicalNotes          String?  @map("medical_notes")
+  sportsInterests       String[] @default([]) @map("sports_interests")
+  preferredCity         String?  @map("preferred_city") @db.VarChar(100)
+  idDocumentUrl         String?  @map("id_document_url")
+  verificationStatus    String   @default("Unverified") @map("verification_status") @db.VarChar(30)
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@map("participant_profiles")
+}
+
+model VolunteerProfile {
+  id                    BigInt   @id @default(autoincrement()) @map("volunteer_profile_id")
+  userId                BigInt   @unique @map("user_id")
+  skills                String?
+  experienceSummary     String?  @map("experience_summary")
+  preferredSports       String[] @default([]) @map("preferred_sports")
+  availability          String?  @db.VarChar(150)
+  preferredShifts       String?  @map("preferred_shifts") @db.VarChar(150)
+  preferredRole         String?  @map("preferred_role") @db.VarChar(100)
+  tshirtSize            String?  @map("tshirt_size") @db.VarChar(10)
+  emergencyContactName  String?  @map("emergency_contact_name") @db.VarChar(120)
+  emergencyContactPhone String?  @map("emergency_contact_phone") @db.VarChar(20)
+  bio                   String?
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt             DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@map("volunteer_profiles")
+}
+
+model EventCategory {
+  id            BigInt             @id @default(autoincrement()) @map("event_cat_id")
+  name          String             @unique @map("cat_name") @db.VarChar(100)
+  description   String?
+  imageUrl      String?            @map("image_url")
+  displayOrder  Int                @default(0) @map("display_order")
+  isActive      Boolean            @default(true) @map("is_active")
+  createdAt     DateTime           @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime           @updatedAt @map("updated_at") @db.Timestamptz()
+  subcategories EventSubcategory[]
+  events        Event[]
+
+  @@map("event_categories")
+}
+
+model EventSubcategory {
+  id          BigInt   @id @default(autoincrement()) @map("subcat_id")
+  categoryId  BigInt   @map("event_cat_id")
+  name        String   @map("subcat_name") @db.VarChar(100)
+  description String?
+  isActive    Boolean  @default(true) @map("is_active")
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  category EventCategory @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  events   Event[]
+
+  @@unique([categoryId, name])
+  @@map("event_subcategories")
+}
+
+model Venue {
+  id                BigInt   @id @default(autoincrement()) @map("venue_id")
+  name              String   @db.VarChar(150)
+  addressLine       String   @map("address_line")
+  city              String   @db.VarChar(100)
+  state             String   @db.VarChar(100)
+  postalCode        String?  @map("postal_code") @db.VarChar(20)
+  mapLink           String?  @map("map_link")
+  contactPerson     String?  @map("contact_person") @db.VarChar(120)
+  contactPhone      String?  @map("contact_phone") @db.VarChar(20)
+  capacity          Int?
+  courtIdentifiers  String[] @default([]) @map("court_identifiers")
+  facilities        String?
+  accessibilityInfo String?  @map("accessibility_info")
+  bookingStatus     String   @default("Available") @map("booking_status") @db.VarChar(30)
+  imageUrls         String[] @default([]) @map("image_urls")
+  instructions      String?
+  isActive          Boolean  @default(true) @map("is_active")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  events Event[]
+
+  @@unique([name, city])
+  @@index([city])
+  @@map("venues")
+}
+
+model Event {
+  id                    BigInt            @id @default(autoincrement()) @map("event_id")
+  organizerId           BigInt            @map("organizer_id")
+  categoryId            BigInt            @map("event_cat_id")
+  subcategoryId         BigInt?           @map("subcat_id")
+  venueId               BigInt?           @map("venue_id")
+  title                 String            @db.VarChar(180)
+  slug                  String            @unique @db.VarChar(200)
+  shortSummary          String?           @map("short_summary") @db.VarChar(320)
+  description           String
+  bannerUrl             String?           @map("banner_url")
+  thumbnailUrl          String?           @map("thumbnail_url")
+  eventType             String?           @map("event_type") @db.VarChar(80)
+  participationType     ParticipationType @default(Individual) @map("participation_type")
+  eligibility           String?           @db.VarChar(200)
+  ageGroup              String?           @map("age_group") @db.VarChar(100)
+  genderDivision        String?           @map("gender_division") @db.VarChar(80)
+  participationCategory String?           @map("participation_category") @db.VarChar(120)
+  rules                 String?
+  participantInstructions String?         @map("participant_instructions")
+  requiredDocuments     String?           @map("required_documents")
+  facilitiesInfo        String?           @map("facilities_info")
+  accessibilityInfo     String?           @map("accessibility_info")
+  cancellationPolicy    String?           @map("cancellation_policy")
+  timeZone              String            @default("Asia/Kolkata") @map("time_zone") @db.VarChar(60)
+  startDate             DateTime          @map("start_date") @db.Timestamptz()
+  endDate               DateTime          @map("end_date") @db.Timestamptz()
+  regOpenDate           DateTime          @map("reg_open_date") @db.Timestamptz()
+  regCloseDate          DateTime          @map("reg_close_date") @db.Timestamptz()
+  isFree                Boolean           @default(false) @map("is_free")
+  registrationFee       Decimal           @default(0) @map("registration_fee") @db.Decimal(10, 2)
+  platformCharge        Decimal           @default(0) @map("platform_charge") @db.Decimal(10, 2)
+  earlyBirdFee          Decimal?          @map("early_bird_fee") @db.Decimal(10, 2)
+  earlyBirdEndDate      DateTime?         @map("early_bird_end_date") @db.Timestamptz()
+  currency              String            @default("INR") @db.VarChar(10)
+  maxCapacity           Int               @map("max_capacity")
+  registeredCount       Int               @default(0) @map("registered_count")
+  waitlistEnabled       Boolean           @default(false) @map("waitlist_enabled")
+  bibConfigJson         Json?             @map("bib_config_json")
+  checkpointsJson       Json?             @map("checkpoints_json")
+  tournamentFormat      String?           @map("tournament_format") @db.VarChar(40)
+  emergencyContactsJson Json?             @map("emergency_contacts_json")
+  certificateRuleJson   Json?             @map("certificate_rule_json")
+  approvalStatus        ApprovalStatus    @default(Draft) @map("approval_status")
+  publicationStatus     PublicationStatus @default(Unpublished) @map("publication_status")
+  executionStatus       ExecutionStatus   @default(Upcoming) @map("execution_status")
+  isFeatured            Boolean           @default(false) @map("is_featured")
+  cancellationReason    String?           @map("cancellation_reason")
+  publishedAt           DateTime?         @map("published_at") @db.Timestamptz()
+  deletedAt             DateTime?         @map("deleted_at") @db.Timestamptz()
+  createdAt             DateTime          @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt             DateTime          @updatedAt @map("updated_at") @db.Timestamptz()
+
+  organizer   User              @relation(fields: [organizerId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  category    EventCategory     @relation(fields: [categoryId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  subcategory EventSubcategory? @relation(fields: [subcategoryId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  venue       Venue?            @relation(fields: [venueId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  approvals     EventApproval[]
+  schedules     EventSchedule[]
+  registrations        Registration[]
+  registrationFields   RegistrationField[]
+  payments             Payment[]
+  refunds       RefundRequest[]
+  budget               EventBudget?
+  expenses             EventExpense[]
+  notifications        Notification[]
+  volunteerAssignments VolunteerAssignment[]
+  announcements        EventAnnouncement[]
+  teams                EventTeam[]
+  teamMembers          TeamMember[]
+  teamInvitations      TeamInvitation[]
+  results              EventResult[]
+  certificates         Certificate[]
+  eventSponsors        EventSponsor[]
+  galleryAlbums GalleryAlbum[]
+  galleryMedia  GalleryMedia[]
+  faqs          Faq[]
+  feedbacks      Feedback[]
+  inquiries      ContactInquiry[]
+  bibHistories      BibAllocationHistory[]
+  attendanceLogs    AttendanceLog[]
+  volunteerTasks    VolunteerTask[]
+  tournamentRounds  TournamentRound[]
+  tournamentMatches TournamentMatch[]
+  checklistItems    EventChecklistItem[]
+  incidents         EventIncident[]
+
+  @@index([approvalStatus, publicationStatus, executionStatus])
+  @@index([categoryId, subcategoryId])
+  @@index([startDate])
+  @@index([isFeatured])
+  @@map("events")
+}
+
+model EventApproval {
+  id             BigInt          @id @default(autoincrement()) @map("approval_id")
+  eventId        BigInt          @map("event_id")
+  reviewerId     BigInt?         @map("reviewer_id")
+  previousStatus ApprovalStatus? @map("previous_status")
+  decision       ApprovalStatus
+  remarks        String?
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz()
+
+  event    Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  reviewer User? @relation(fields: [reviewerId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, createdAt])
+  @@map("event_approvals")
+}
+
+model EventSchedule {
+  id                 BigInt   @id @default(autoincrement()) @map("schedule_id")
+  eventId            BigInt   @map("event_id")
+  title              String   @db.VarChar(160)
+  sessionType        String   @default("Competition") @map("session_type") @db.VarChar(40)
+  status             String   @default("Scheduled") @db.VarChar(30)
+  description        String?
+  sessionDate        DateTime @map("session_date") @db.Date
+  startTime          String   @map("start_time") @db.VarChar(20)
+  endTime            String?  @map("end_time") @db.VarChar(20)
+  venueArea          String?  @map("venue_area") @db.VarChar(120)
+  assignedOfficialId BigInt?  @map("assigned_official_id")
+  officialName       String?  @map("official_name") @db.VarChar(120)
+  isPublished        Boolean  @default(true) @map("is_published")
+  displayOrder       Int      @default(0) @map("display_order")
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event            Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  assignedOfficial User? @relation("ScheduleOfficial", fields: [assignedOfficialId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, displayOrder])
+  @@map("event_schedules")
+}
+
+model Registration {
+  id                 BigInt             @id @default(autoincrement()) @map("registration_id")
+  eventId            BigInt             @map("event_id")
+  participantId      BigInt             @map("participant_id")
+  teamId             BigInt?            @map("team_id")
+  participationMode  ParticipationType  @default(Individual) @map("participation_mode")
+  registrationCode   String             @unique @map("registration_code") @db.VarChar(60)
+  status             RegistrationStatus @default(Confirmed)
+  attendanceStatus   AttendanceStatus   @default(NotCheckedIn) @map("attendance_status")
+  bibNumber          String?            @map("bib_number") @db.VarChar(30)
+  qrTokenHash        String?            @unique @map("qr_token_hash") @db.VarChar(128)
+  qrTokenPreview     String?            @map("qr_token_preview") @db.VarChar(80)
+  requiredDocUrl     String?            @map("required_doc_url")
+  customAnswersJson  Json?              @map("custom_answers_json")
+  rulesAcceptedAt    DateTime?          @map("rules_accepted_at") @db.Timestamptz()
+  cancelledAt        DateTime?          @map("cancelled_at") @db.Timestamptz()
+  cancellationReason String?            @map("cancellation_reason")
+  feeAmount          Decimal            @default(0) @map("fee_amount") @db.Decimal(10, 2)
+  registeredAt       DateTime           @default(now()) @map("registered_at") @db.Timestamptz()
+  createdAt          DateTime           @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt          DateTime           @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event         Event                       @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  participant   User                        @relation(fields: [participantId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  team          EventTeam?                  @relation(fields: [teamId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  payments       Payment[]
+  answers        RegistrationAnswer[]
+  statusHistory  RegistrationStatusHistory[]
+  bibHistories   BibAllocationHistory[]
+  attendanceLogs AttendanceLog[]
+
+  @@unique([eventId, bibNumber])
+  @@index([eventId, status])
+  @@index([participantId])
+  @@map("registrations")
+}
+
+model EventTeam {
+  id        BigInt     @id @default(autoincrement()) @map("team_id")
+  eventId   BigInt     @map("event_id")
+  captainId BigInt     @map("captain_id")
+  teamName  String     @map("team_name") @db.VarChar(120)
+  status    TeamStatus @default(Draft)
+  createdAt DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt DateTime   @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event         Event            @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  captain       User             @relation(fields: [captainId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  members       TeamMember[]
+  invitations   TeamInvitation[]
+  registrations Registration[]
+  matchesAsA    TournamentMatch[] @relation("MatchTeamA")
+  matchesAsB    TournamentMatch[] @relation("MatchTeamB")
+  results       EventResult[]
+  certificates  Certificate[]
+
+  @@unique([eventId, teamName])
+  @@map("event_teams")
+}
+
+model TeamMember {
+  id        BigInt   @id @default(autoincrement()) @map("team_member_id")
+  teamId    BigInt   @map("team_id")
+  eventId   BigInt   @map("event_id")
+  userId    BigInt   @map("user_id")
+  roleLabel String   @default("Player") @map("role_label") @db.VarChar(50)
+  joinedAt  DateTime @default(now()) @map("joined_at") @db.Timestamptz()
+
+  team  EventTeam @relation(fields: [teamId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  event Event     @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  user  User      @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([eventId, userId])
+  @@map("team_members")
+}
+
+model TeamInvitation {
+  id            BigInt               @id @default(autoincrement()) @map("invitation_id")
+  teamId        BigInt               @map("team_id")
+  eventId       BigInt               @map("event_id")
+  invitedEmail  String               @map("invited_email") @db.VarChar(255)
+  invitedUserId BigInt?              @map("invited_user_id")
+  status        TeamInvitationStatus @default(Pending)
+  respondedAt   DateTime?            @map("responded_at") @db.Timestamptz()
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz()
+
+  team        EventTeam @relation(fields: [teamId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  event       Event     @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  invitedUser User?     @relation(fields: [invitedUserId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@unique([teamId, invitedEmail])
+  @@index([invitedEmail, status])
+  @@map("team_invitations")
+}
+
+model EventResult {
+  id              BigInt   @id @default(autoincrement()) @map("result_id")
+  eventId         BigInt   @map("event_id")
+  participantId   BigInt?  @map("participant_id")
+  teamId          BigInt?  @map("team_id")
+  competitorLabel String?  @map("competitor_label") @db.VarChar(160)
+  categoryLabel   String?  @map("category_label") @db.VarChar(100)
+  divisionLabel   String?  @map("division_label") @db.VarChar(80)
+  rank            Int?
+  scoreOrTime     String?  @map("score_or_time") @db.VarChar(80)
+  numericScore    Decimal? @map("numeric_score") @db.Decimal(12, 3)
+  medal           String?  @db.VarChar(40)
+  remarks         String?
+  isPublished     Boolean  @default(true) @map("is_published")
+  recordedById    BigInt?  @map("recorded_by_id")
+  publishedAt     DateTime @default(now()) @map("published_at") @db.Timestamptz()
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event       Event               @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  participant User?               @relation(fields: [participantId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  team        EventTeam?          @relation(fields: [teamId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  recordedBy  User?               @relation("ResultRecorder", fields: [recordedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  editHistory ResultEditHistory[]
+
+  @@unique([eventId, participantId])
+  @@index([eventId, isPublished, rank])
+  @@map("event_results")
+}
+
+model ResultEditHistory {
+  id             BigInt   @id @default(autoincrement()) @map("history_id")
+  resultId       BigInt   @map("result_id")
+  editorId       BigInt?  @map("editor_id")
+  previousRank   Int?     @map("previous_rank")
+  newRank        Int?     @map("new_rank")
+  previousScore  String?  @map("previous_score") @db.VarChar(80)
+  newScore       String?  @map("new_score") @db.VarChar(80)
+  previousMedal  String?  @map("previous_medal") @db.VarChar(40)
+  newMedal       String?  @map("new_medal") @db.VarChar(40)
+  reason         String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  result EventResult @relation(fields: [resultId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  editor User?       @relation("ResultEditor", fields: [editorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([resultId, createdAt])
+  @@map("event_result_histories")
+}
+
+model Certificate {
+  id               BigInt   @id @default(autoincrement()) @map("certificate_id")
+  certificateNo    String   @unique @map("certificate_no") @db.VarChar(60)
+  verificationCode String   @unique @map("verification_code") @db.VarChar(80)
+  eventId          BigInt   @map("event_id")
+  participantId    BigInt   @map("participant_id")
+  teamId           BigInt?  @map("team_id")
+  templateId       BigInt?  @map("template_id")
+  type             String   @default("Participation") @db.VarChar(40)
+  recipientName    String?  @map("recipient_name") @db.VarChar(160)
+  achievementText  String?  @map("achievement_text") @db.VarChar(200)
+  categoryLabel    String?  @map("category_label") @db.VarChar(100)
+  status           String   @default("Issued") @db.VarChar(30)
+  reissueCount     Int      @default(0) @map("reissue_count")
+  previousCertNo   String?  @map("previous_cert_no") @db.VarChar(60)
+  issuedById       BigInt?  @map("issued_by_id")
+  remarks          String?
+  issuedAt         DateTime @default(now()) @map("issued_at") @db.Timestamptz()
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event       Event                @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  participant User                 @relation(fields: [participantId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  team        EventTeam?           @relation(fields: [teamId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  template    CertificateTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  issuedBy    User?                @relation("CertificateIssuer", fields: [issuedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@unique([eventId, participantId, type])
+  @@map("certificates")
+}
+
+model Payment {
+  id               BigInt        @id @default(autoincrement()) @map("payment_id")
+  registrationId   BigInt?       @map("registration_id")
+  eventId          BigInt        @map("event_id")
+  userId           BigInt        @map("user_id")
+  amount           Decimal       @db.Decimal(10, 2)
+  currency         String        @default("INR") @db.VarChar(10)
+  gateway          String        @default("Razorpay") @db.VarChar(40)
+  gatewayOrderId   String?       @map("gateway_order_id") @db.VarChar(120)
+  gatewayPaymentId String?       @map("gateway_payment_id") @db.VarChar(120)
+  status           PaymentStatus @default(Pending)
+  paidAt           DateTime?     @map("paid_at") @db.Timestamptz()
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime      @updatedAt @map("updated_at") @db.Timestamptz()
+
+  registration   Registration?   @relation(fields: [registrationId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  event          Event           @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  user           User            @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  refundRequests RefundRequest[]
+
+  @@index([status, createdAt])
+  @@index([eventId])
+  @@map("payments")
+}
+
+model RefundRequest {
+  id              BigInt       @id @default(autoincrement()) @map("refund_id")
+  paymentId       BigInt       @map("payment_id")
+  eventId         BigInt       @map("event_id")
+  userId          BigInt       @map("user_id")
+  reviewedById    BigInt?      @map("reviewed_by_id")
+  amount          Decimal      @db.Decimal(10, 2)
+  reason          String?
+  decisionRemarks String?      @map("decision_remarks")
+  gatewayRefundId String?      @map("gateway_refund_id") @db.VarChar(120)
+  status          RefundStatus @default(Requested)
+  processedAt     DateTime?    @map("processed_at") @db.Timestamptz()
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz()
+
+  payment    Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  event      Event   @relation(fields: [eventId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  user       User    @relation(fields: [userId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+  reviewedBy User?   @relation("RefundReviewer", fields: [reviewedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([status])
+  @@map("refund_requests")
+}
+
+model RegistrationField {
+  id           BigInt   @id @default(autoincrement()) @map("field_id")
+  eventId      BigInt   @map("event_id")
+  label        String   @db.VarChar(120)
+  fieldKey     String   @map("field_key") @db.VarChar(80)
+  fieldType    String   @default("text") @map("field_type") @db.VarChar(30)
+  options      String[] @default([])
+  isRequired   Boolean  @default(false) @map("is_required")
+  displayOrder Int      @default(0) @map("display_order")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  event   Event                @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  answers RegistrationAnswer[]
+
+  @@unique([eventId, fieldKey])
+  @@map("registration_fields")
+}
+
+model RegistrationAnswer {
+  id             BigInt   @id @default(autoincrement()) @map("answer_id")
+  registrationId BigInt   @map("registration_id")
+  fieldId        BigInt   @map("field_id")
+  valueText      String   @map("value_text")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  registration Registration      @relation(fields: [registrationId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  field        RegistrationField @relation(fields: [fieldId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@unique([registrationId, fieldId])
+  @@map("registration_answers")
+}
+
+model RegistrationStatusHistory {
+  id             BigInt              @id @default(autoincrement()) @map("history_id")
+  registrationId BigInt              @map("registration_id")
+  changedById    BigInt?             @map("changed_by_id")
+  previousStatus RegistrationStatus? @map("previous_status")
+  newStatus      RegistrationStatus  @map("new_status")
+  remarks        String?
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz()
+
+  registration Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  changedBy    User?        @relation(fields: [changedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([registrationId, createdAt])
+  @@map("registration_status_history")
+}
+
+model PaymentWebhookLog {
+  id         BigInt   @id @default(autoincrement()) @map("webhook_log_id")
+  eventKey   String   @unique @map("event_key") @db.VarChar(180)
+  eventType  String   @map("event_type") @db.VarChar(80)
+  payload    Json
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz()
+
+  @@map("payment_webhook_logs")
+}
+
+model EventBudget {
+  id                   BigInt   @id @default(autoincrement()) @map("budget_id")
+  eventId              BigInt   @unique @map("event_id")
+  targetBudget         Decimal  @default(0) @map("target_budget") @db.Decimal(12, 2)
+  estimatedRevenue     Decimal  @default(0) @map("estimated_revenue") @db.Decimal(12, 2)
+  estimatedSponsorship Decimal  @default(0) @map("estimated_sponsorship") @db.Decimal(12, 2)
+  expectedRegistrations Int     @default(0) @map("expected_registrations")
+  actualExpenses       Decimal  @default(0) @map("actual_expenses") @db.Decimal(12, 2)
+  expenseItemsJson     Json?    @map("expense_items_json")
+  notes                String?
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event    Event          @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  expenses EventExpense[]
+
+  @@map("event_budgets")
+}
+
+model VolunteerAssignment {
+  id                BigInt                    @id @default(autoincrement()) @map("assignment_id")
+  eventId           BigInt                    @map("event_id")
+  volunteerId       BigInt                    @map("volunteer_id")
+  department        String?                   @db.VarChar(80)
+  roleTitle         String                    @map("role_title") @db.VarChar(120)
+  shiftTime         String?                   @map("shift_time") @db.VarChar(100)
+  reportingTime     DateTime?                 @map("reporting_time") @db.Timestamptz()
+  reportingLocation String?                   @map("reporting_location") @db.VarChar(180)
+  source            String                    @default("Assigned") @db.VarChar(30)
+  status            VolunteerAssignmentStatus @default(Assigned)
+  checkedInAt       DateTime?                 @map("checked_in_at") @db.Timestamptz()
+  checkedOutAt      DateTime?                 @map("checked_out_at") @db.Timestamptz()
+  decisionRemarks   String?                   @map("decision_remarks")
+  performanceRating Int?                      @map("performance_rating")
+  performanceNotes  String?                   @map("performance_notes")
+  notes             String?
+  createdAt         DateTime                  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt         DateTime                  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event     Event           @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  volunteer User            @relation(fields: [volunteerId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  tasks     VolunteerTask[]
+
+  @@unique([eventId, volunteerId])
+  @@index([volunteerId, status])
+  @@map("volunteer_assignments")
+}
+
+model VolunteerTask {
+  id           BigInt   @id @default(autoincrement()) @map("task_id")
+  assignmentId BigInt   @map("assignment_id")
+  eventId      BigInt   @map("event_id")
+  assignedById BigInt?  @map("assigned_by_id")
+  title        String   @db.VarChar(160)
+  category     String?  @db.VarChar(80)
+  description  String?
+  location     String?  @db.VarChar(160)
+  dueTime      String?  @map("due_time") @db.VarChar(100)
+  status       String   @default("Assigned") @db.VarChar(30)
+  remarks      String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  assignment VolunteerAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  event      Event               @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  assignedBy User?               @relation("TaskAssigner", fields: [assignedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([assignmentId, status])
+  @@index([eventId, status])
+  @@map("volunteer_tasks")
+}
+
+model TournamentRound {
+  id          BigInt   @id @default(autoincrement()) @map("round_id")
+  eventId     BigInt   @map("event_id")
+  name        String   @db.VarChar(120)
+  roundNumber Int      @default(1) @map("round_number")
+  format      String   @default("Knockout") @db.VarChar(30)
+  groupName   String?  @map("group_name") @db.VarChar(60)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  event   Event             @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  matches TournamentMatch[]
+
+  @@index([eventId, roundNumber])
+  @@map("tournament_rounds")
+}
+
+model TournamentMatch {
+  id               BigInt    @id @default(autoincrement()) @map("match_id")
+  eventId          BigInt    @map("event_id")
+  roundId          BigInt    @map("round_id")
+  matchNumber      Int       @default(1) @map("match_number")
+  groupName        String?   @map("group_name") @db.VarChar(60)
+  venueArea        String?   @map("venue_area") @db.VarChar(120)
+  scheduledAt      DateTime? @map("scheduled_at") @db.Timestamptz()
+  status           String    @default("Scheduled") @db.VarChar(30)
+  participantAId   BigInt?   @map("participant_a_id")
+  teamAId          BigInt?   @map("team_a_id")
+  competitorALabel String?   @map("competitor_a_label") @db.VarChar(160)
+  participantBId   BigInt?   @map("participant_b_id")
+  teamBId          BigInt?   @map("team_b_id")
+  competitorBLabel String?   @map("competitor_b_label") @db.VarChar(160)
+  scoreA           Int       @default(0) @map("score_a")
+  scoreB           Int       @default(0) @map("score_b")
+  scoreDetail      String?   @map("score_detail") @db.VarChar(120)
+  winnerSlot       String?   @map("winner_slot") @db.VarChar(10)
+  winnerLabel      String?   @map("winner_label") @db.VarChar(160)
+  nextMatchId      BigInt?   @map("next_match_id")
+  nextMatchSlot    String?   @map("next_match_slot") @db.VarChar(10)
+  notes            String?
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event        Event           @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  round        TournamentRound @relation(fields: [roundId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  participantA User?           @relation("MatchParticipantA", fields: [participantAId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  participantB User?           @relation("MatchParticipantB", fields: [participantBId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  teamA        EventTeam?      @relation("MatchTeamA", fields: [teamAId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  teamB        EventTeam?      @relation("MatchTeamB", fields: [teamBId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, status])
+  @@index([roundId, matchNumber])
+  @@map("tournament_matches")
+}
+
+model EventChecklistItem {
+  id            BigInt    @id @default(autoincrement()) @map("checklist_item_id")
+  eventId       BigInt    @map("event_id")
+  title         String    @db.VarChar(200)
+  category      String    @default("Logistics") @db.VarChar(60)
+  isCompleted   Boolean   @default(false) @map("is_completed")
+  ownerName     String?   @map("owner_name") @db.VarChar(120)
+  notes         String?
+  completedById BigInt?   @map("completed_by_id")
+  completedAt   DateTime? @map("completed_at") @db.Timestamptz()
+  displayOrder  Int       @default(0) @map("display_order")
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event       Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  completedBy User? @relation("ChecklistCompleter", fields: [completedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, displayOrder])
+  @@map("event_checklist_items")
+}
+
+model EventIncident {
+  id                   BigInt    @id @default(autoincrement()) @map("incident_id")
+  eventId              BigInt    @map("event_id")
+  reportedById         BigInt?   @map("reported_by_id")
+  title                String    @db.VarChar(180)
+  severity             String    @default("Medium") @db.VarChar(20)
+  category             String    @default("Logistics") @db.VarChar(40)
+  location             String?   @db.VarChar(160)
+  description          String
+  emergencyContactUsed String?   @map("emergency_contact_used") @db.VarChar(120)
+  status               String    @default("Open") @db.VarChar(30)
+  resolutionNotes      String?   @map("resolution_notes")
+  resolvedAt           DateTime? @map("resolved_at") @db.Timestamptz()
+  createdAt            DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt            DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event      Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  reportedBy User? @relation("IncidentReporter", fields: [reportedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, status])
+  @@map("event_incidents")
+}
+
+model EventAnnouncement {
+  id        BigInt   @id @default(autoincrement()) @map("announcement_id")
+  eventId   BigInt   @map("event_id")
+  authorId  BigInt?  @map("author_id")
+  title     String   @db.VarChar(180)
+  message   String
+  audience  String   @default("All") @db.VarChar(40)
+  sentAt    DateTime @default(now()) @map("sent_at") @db.Timestamptz()
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  event  Event @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  author User? @relation(fields: [authorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, sentAt])
+  @@map("event_announcements")
+}
+
+model Sponsor {
+  id           BigInt   @id @default(autoincrement()) @map("sponsor_id")
+  name         String   @db.VarChar(150)
+  slug         String   @unique @db.VarChar(160)
+  logoUrl      String?  @map("logo_url")
+  website      String?  @db.VarChar(255)
+  tier         String   @default("Partner") @db.VarChar(50)
+  contactName  String?  @map("contact_name") @db.VarChar(120)
+  contactEmail String?  @map("contact_email") @db.VarChar(255)
+  contactPhone String?  @map("contact_phone") @db.VarChar(25)
+  description  String?
+  displayOrder Int      @default(0) @map("display_order")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  eventSponsors EventSponsor[]
+
+  @@map("sponsors")
+}
+
+model EventSponsor {
+  id              BigInt   @id @default(autoincrement()) @map("event_sponsor_id")
+  eventId         BigInt   @map("event_id")
+  sponsorId       BigInt   @map("sponsor_id")
+  tier            String   @default("Partner") @db.VarChar(50)
+  amount          Decimal? @db.Decimal(12, 2)
+  agreementUrl    String?  @map("agreement_url")
+  notes           String?
+  displayPosition Int      @default(0) @map("display_position")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event   Event   @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  sponsor Sponsor @relation(fields: [sponsorId], references: [id], onDelete: Restrict, onUpdate: Cascade)
+
+  @@unique([eventId, sponsorId])
+  @@map("event_sponsors")
+}
+
+model GalleryAlbum {
+  id            BigInt   @id @default(autoincrement()) @map("album_id")
+  eventId       BigInt?  @map("event_id")
+  title         String   @db.VarChar(160)
+  slug          String   @unique @db.VarChar(180)
+  description   String?
+  coverImageUrl String?  @map("cover_image_url")
+  isPublished   Boolean  @default(true) @map("is_published")
+  displayOrder  Int      @default(0) @map("display_order")
+  createdAt     DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event Event?         @relation(fields: [eventId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  media GalleryMedia[]
+
+  @@map("gallery_albums")
+}
+
+model GalleryMedia {
+  id                          BigInt    @id @default(autoincrement()) @map("media_id")
+  albumId                     BigInt    @map("album_id")
+  eventId                     BigInt?   @map("event_id")
+  uploadedById                BigInt?   @map("uploaded_by_id")
+  title                       String?   @db.VarChar(160)
+  caption                     String?
+  imageUrl                    String    @map("image_url")
+  tags                        String[]  @default([])
+  displayOrder                Int       @default(0) @map("display_order")
+  isPublished                 Boolean   @default(true) @map("is_published")
+  isBanner                    Boolean   @default(false) @map("is_banner")
+  isArchived                  Boolean   @default(false) @map("is_archived")
+  archivedAt                  DateTime? @map("archived_at") @db.Timestamptz()
+  participantConsentConfirmed Boolean   @default(false) @map("participant_consent_confirmed")
+  createdAt                   DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt                   DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  album      GalleryAlbum @relation(fields: [albumId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  event      Event?       @relation(fields: [eventId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  uploadedBy User?        @relation("MediaUploader", fields: [uploadedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([albumId, isPublished, isArchived])
+  @@map("gallery_media")
+}
+
+model BlogPost {
+  id               BigInt     @id @default(autoincrement()) @map("blog_id")
+  authorId         BigInt?    @map("author_id")
+  title            String     @db.VarChar(200)
+  slug             String     @unique @db.VarChar(220)
+  excerpt          String?    @db.VarChar(360)
+  content          String
+  featuredImageUrl String?    @map("featured_image_url")
+  tags             String[]   @default([])
+  status           BlogStatus @default(Draft)
+  publishedAt      DateTime?  @map("published_at") @db.Timestamptz()
+  createdAt        DateTime   @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt        DateTime   @updatedAt @map("updated_at") @db.Timestamptz()
+
+  author User? @relation(fields: [authorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([status, publishedAt])
+  @@map("blog_posts")
+}
+
+model Faq {
+  id           BigInt   @id @default(autoincrement()) @map("faq_id")
+  eventId      BigInt?  @map("event_id")
+  category     String   @default("General") @db.VarChar(80)
+  question     String
+  answer       String
+  displayOrder Int      @default(0) @map("display_order")
+  isPublished  Boolean  @default(true) @map("is_published")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event Event? @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@index([eventId, isPublished])
+  @@map("faqs")
+}
+
+model Feedback {
+  id              BigInt    @id @default(autoincrement()) @map("feedback_id")
+  eventId         BigInt?   @map("event_id")
+  userId          BigInt?   @map("user_id")
+  authorName      String    @map("author_name") @db.VarChar(120)
+  authorRoleLabel String?   @map("author_role_label") @db.VarChar(80)
+  rating          Int
+  comment         String
+  isPublic        Boolean   @default(false) @map("is_public")
+  isApproved      Boolean   @default(false) @map("is_approved")
+  isHidden        Boolean   @default(false) @map("is_hidden")
+  adminReply      String?   @map("admin_reply")
+  repliedById     BigInt?   @map("replied_by_id")
+  repliedAt       DateTime? @map("replied_at") @db.Timestamptz()
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event     Event? @relation(fields: [eventId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  user      User?  @relation("FeedbackAuthor", fields: [userId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  repliedBy User?  @relation("FeedbackResponder", fields: [repliedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([isPublic, isApproved])
+  @@map("feedbacks")
+}
+
+model ContactInquiry {
+  id            BigInt        @id @default(autoincrement()) @map("inquiry_id")
+  ticketCode    String?       @unique @map("ticket_code") @db.VarChar(40)
+  eventId       BigInt?       @map("event_id")
+  userId        BigInt?       @map("user_id")
+  assignedRole  String        @default("Admin") @map("assigned_role") @db.VarChar(30)
+  name          String        @db.VarChar(120)
+  email         String        @db.VarChar(255)
+  phoneNo       String?       @map("phone_no") @db.VarChar(20)
+  subject       String        @db.VarChar(180)
+  message       String
+  status        InquiryStatus @default(New)
+  responseNotes String?       @map("response_notes")
+  respondedById BigInt?       @map("responded_by_id")
+  respondedAt   DateTime?     @map("responded_at") @db.Timestamptz()
+  ipAddress     String?       @map("ip_address") @db.VarChar(64)
+  createdAt     DateTime      @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime      @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event       Event? @relation(fields: [eventId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  user        User?  @relation("InquiryAuthor", fields: [userId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  respondedBy User?  @relation("InquiryResponder", fields: [respondedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([status])
+  @@index([userId])
+  @@map("contact_inquiries")
+}
+
+model PlatformSetting {
+  id                        BigInt   @id @default(autoincrement()) @map("setting_id")
+  key                       String   @unique @default("default") @db.VarChar(50)
+  platformName              String   @default("KhelSetu") @map("platform_name") @db.VarChar(120)
+  tagline                   String?  @db.VarChar(200)
+  logoUrl                   String?  @map("logo_url")
+  supportEmail              String   @default("support@khelsetu.in") @map("support_email") @db.VarChar(255)
+  supportPhone              String?  @map("support_phone") @db.VarChar(20)
+  address                   String?
+  emailSenderName           String   @default("KhelSetu Notifications") @map("email_sender_name") @db.VarChar(120)
+  emailSenderAddress        String   @default("noreply@khelsetu.in") @map("email_sender_address") @db.VarChar(255)
+  paymentGatewayMode        String   @default("test") @map("payment_gateway_mode") @db.VarChar(20)
+  defaultPlatformFeePercent Decimal  @default(5) @map("default_platform_fee_percent") @db.Decimal(5, 2)
+  createdAt                 DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@map("platform_settings")
+}
+
+model CertificateTemplate {
+  id             BigInt   @id @default(autoincrement()) @map("template_id")
+  name           String   @unique @db.VarChar(120)
+  type           String   @default("Participation") @db.VarChar(40)
+  titleText      String   @map("title_text") @db.VarChar(180)
+  bodyTemplate   String   @map("body_template")
+  signatureName  String?  @map("signature_name") @db.VarChar(120)
+  signatureTitle String?  @map("signature_title") @db.VarChar(120)
+  isDefault      Boolean  @default(false) @map("is_default")
+  isActive       Boolean  @default(true) @map("is_active")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  certificates Certificate[]
+
+  @@map("certificate_templates")
+}
+
+model NotificationTemplate {
+  id           BigInt   @id @default(autoincrement()) @map("notif_template_id")
+  code         String   @unique @db.VarChar(80)
+  name         String   @db.VarChar(120)
+  channel      String   @default("Email") @db.VarChar(30)
+  subject      String   @db.VarChar(200)
+  bodyTemplate String   @map("body_template")
+  isActive     Boolean  @default(true) @map("is_active")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz()
+
+  @@map("notification_templates")
+}
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement()) @map("audit_id")
+  actorId    BigInt?  @map("actor_id")
+  action     String   @db.VarChar(120)
+  entityType String   @map("entity_type") @db.VarChar(80)
+  entityId   String?  @map("entity_id") @db.VarChar(80)
+  details    Json?
+  ipAddress  String?  @map("ip_address") @db.VarChar(64)
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([actorId])
+  @@index([entityType, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model BibAllocationHistory {
+  id             BigInt   @id @default(autoincrement()) @map("bib_history_id")
+  eventId        BigInt   @map("event_id")
+  registrationId BigInt   @map("registration_id")
+  actorId        BigInt?  @map("actor_id")
+  previousBib    String?  @map("previous_bib") @db.VarChar(30)
+  newBib         String   @map("new_bib") @db.VarChar(30)
+  allocationMode String   @default("Manual") @map("allocation_mode") @db.VarChar(30)
+  groupLabel     String?  @map("group_label") @db.VarChar(120)
+  remarks        String?
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz()
+
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  registration Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  actor        User?        @relation("BibActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, createdAt])
+  @@index([registrationId])
+  @@map("bib_allocation_histories")
+}
+
+model AttendanceLog {
+  id             BigInt           @id @default(autoincrement()) @map("attendance_log_id")
+  eventId        BigInt           @map("event_id")
+  registrationId BigInt           @map("registration_id")
+  scannedById    BigInt?          @map("scanned_by_id")
+  checkpointName String           @default("Main Entry") @map("checkpoint_name") @db.VarChar(100)
+  actionType     String           @default("QRScan") @map("action_type") @db.VarChar(30)
+  previousStatus AttendanceStatus? @map("previous_status")
+  newStatus      AttendanceStatus @map("new_status")
+  isOverride     Boolean          @default(false) @map("is_override")
+  deviceInfo     String?          @map("device_info") @db.VarChar(200)
+  remarks        String?
+  scannedAt      DateTime         @default(now()) @map("scanned_at") @db.Timestamptz()
+
+  event        Event        @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  registration Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  scannedBy    User?        @relation("AttendanceScanner", fields: [scannedById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, checkpointName, scannedAt])
+  @@index([registrationId, scannedAt])
+  @@map("attendance_logs")
+}
+
+model EventExpense {
+  id            BigInt               @id @default(autoincrement()) @map("expense_id")
+  eventId       BigInt               @map("event_id")
+  budgetId      BigInt?              @map("budget_id")
+  createdById   BigInt?              @map("created_by_id")
+  category      ExpenseCategory      @default(Miscellaneous)
+  title         String               @db.VarChar(180)
+  vendorName    String?              @map("vendor_name") @db.VarChar(150)
+  expenseDate   DateTime?            @map("expense_date") @db.Timestamptz()
+  quantity      Int                  @default(1)
+  estimatedCost Decimal              @default(0) @map("estimated_cost") @db.Decimal(12, 2)
+  actualCost    Decimal              @default(0) @map("actual_cost") @db.Decimal(12, 2)
+  receiptUrl    String?              @map("receipt_url")
+  paymentStatus ExpensePaymentStatus @default(Planned) @map("payment_status")
+  remarks       String?
+  isArchived    Boolean              @default(false) @map("is_archived")
+  archivedAt    DateTime?            @map("archived_at") @db.Timestamptz()
+  createdAt     DateTime             @default(now()) @map("created_at") @db.Timestamptz()
+  updatedAt     DateTime             @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  event     Event        @relation(fields: [eventId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  budget    EventBudget? @relation(fields: [budgetId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  createdBy User?        @relation("ExpenseCreator", fields: [createdById], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([eventId, category, isArchived])
+  @@map("event_expenses")
+}
+
+model Notification {
+  id            BigInt                     @id @default(autoincrement()) @map("notification_id")
+  userId        BigInt                     @map("user_id")
+  eventId       BigInt?                    @map("event_id")
+  actorId       BigInt?                    @map("actor_id")
+  triggerType   String                     @map("trigger_type") @db.VarChar(80)
+  title         String                     @db.VarChar(180)
+  message       String
+  linkUrl       String?                    @map("link_url") @db.VarChar(300)
+  isRead        Boolean                    @default(false) @map("is_read")
+  readAt        DateTime?                  @map("read_at") @db.Timestamptz()
+  sendEmail     Boolean                    @default(true) @map("send_email")
+  emailStatus   NotificationDeliveryStatus @default(Skipped) @map("email_status")
+  emailError    String?                    @map("email_error")
+  emailAttempts Int                        @default(0) @map("email_attempts")
+  emailedAt     DateTime?                  @map("emailed_at") @db.Timestamptz()
+  createdAt     DateTime                   @default(now()) @map("created_at") @db.Timestamptz()
+
+  user  User   @relation("NotificationRecipient", fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+  event Event? @relation(fields: [eventId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+  actor User?  @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull, onUpdate: Cascade)
+
+  @@index([userId, isRead, createdAt])
+  @@index([eventId, createdAt])
+  @@map("notifications")
+}
+
+model NotificationPreference {
+  id                   BigInt   @id @default(autoincrement()) @map("preference_id")
+  userId               BigInt   @unique @map("user_id")
+  inAppEnabled         Boolean  @default(true) @map("in_app_enabled")
+  emailEnabled         Boolean  @default(true) @map("email_enabled")
+  registrationUpdates  Boolean  @default(true) @map("registration_updates")
+  paymentUpdates       Boolean  @default(true) @map("payment_updates")
+  eventUpdates         Boolean  @default(true) @map("event_updates")
+  volunteerUpdates     Boolean  @default(true) @map("volunteer_updates")
+  certificateUpdates   Boolean  @default(true) @map("certificate_updates")
+  announcementsEnabled Boolean  @default(true) @map("announcements_enabled")
+  updatedAt            DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz()
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: Cascade)
+
+  @@map("notification_preferences")
+}
