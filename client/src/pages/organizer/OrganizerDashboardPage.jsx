@@ -1,13 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   CalendarPlus,
   CheckCircle2,
   ClipboardList,
   CreditCard,
+  FileText,
+  Trash2,
   Users,
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import { StatusPill } from '../../components/common/StatusPill';
 import { Card } from '../../components/ui/Card';
 import { organizerService } from '../../services/organizerService';
@@ -23,29 +26,74 @@ const APPROVAL_TONE = {
 export function OrganizerDashboardPage() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [notice, setNotice] = useState({ type: '', text: '' });
+  const [draftToDelete, setDraftToDelete] = useState(null);
+  const [deletingDraft, setDeletingDraft] = useState(false);
+
+  const loadOverview = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
+    try {
+      const res = await organizerService.getOverview();
+      setData(res.data || null);
+    } catch (err) {
+      setNotice({ type: 'error', text: err.message || 'Failed to load organizer dashboard.' });
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    organizerService
-      .getOverview()
-      .then((res) => {
-        if (active) setData(res.data || null);
-      })
-      .catch((err) => {
-        if (active) setError(err.message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
+    loadOverview();
+  }, [loadOverview]);
+
+  async function handleConfirmDeleteDraft() {
+    if (!draftToDelete) return;
+    setDeletingDraft(true);
+    setNotice({ type: '', text: '' });
+    const target = draftToDelete;
+    try {
+      const res = await organizerService.deleteDraft(target.id);
+      setData((prev) => {
+        if (!prev) return prev;
+        const nextPerformance = (prev.eventPerformance || []).filter((ev) => ev.id !== target.id);
+        const prevMetrics = prev.metrics || {};
+        const prevByApproval = prevMetrics.byApproval || {};
+        return {
+          ...prev,
+          metrics: {
+            ...prevMetrics,
+            totalEvents: Math.max(0, Number(prevMetrics.totalEvents || 0) - 1),
+            byApproval: {
+              ...prevByApproval,
+              Draft: Math.max(0, Number(prevByApproval.Draft || 0) - 1),
+            },
+          },
+          eventPerformance: nextPerformance,
+        };
       });
-    return () => {
-      active = false;
-    };
-  }, []);
+      setDraftToDelete(null);
+      setNotice({
+        type: 'success',
+        text: res.message || `Draft event "${target.title}" deleted successfully.`,
+      });
+      await loadOverview({ silent: true });
+    } catch (err) {
+      setDraftToDelete(null);
+      setNotice({
+        type: 'error',
+        text: err.message || 'Failed to delete draft event.',
+      });
+    } finally {
+      setDeletingDraft(false);
+    }
+  }
 
   const m = data?.metrics || {};
   const byApp = m.byApproval || {};
   const byExec = m.byExecution || {};
+  const draftEvents = (data?.eventPerformance || []).filter(
+    (ev) => ev.approvalStatus === 'Draft' && ev.publicationStatus === 'Unpublished'
+  );
 
   return (
     <div className="space-y-6">
@@ -73,9 +121,15 @@ export function OrganizerDashboardPage() {
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          {error}
+      {notice.text && (
+        <div
+          className={`rounded-xl border px-4 py-3 text-sm ${
+            notice.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              : 'border-rose-200 bg-rose-50 text-rose-700'
+          }`}
+        >
+          {notice.text}
         </div>
       )}
 
@@ -119,6 +173,77 @@ export function OrganizerDashboardPage() {
           </p>
         </Card>
       </div>
+
+      {/* Draft Events */}
+      <Card
+        title="Draft Events"
+        subtitle="Continue working on unpublished drafts or permanently delete unwanted drafts"
+        action={
+          <Link
+            to="/organizer/events?approvalStatus=Draft"
+            className="text-xs font-semibold text-emerald-700 hover:underline"
+          >
+            View All Drafts →
+          </Link>
+        }
+      >
+        {loading ? (
+          <p className="py-6 text-center text-sm text-slate-500">Loading draft events...</p>
+        ) : draftEvents.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-8 text-center">
+            <FileText className="mb-2 h-6 w-6 text-slate-400" />
+            <p className="text-sm font-medium text-slate-700">No draft events right now.</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Start a new event draft whenever you are ready to plan your next tournament.
+            </p>
+            <Link
+              to="/organizer/events/new"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" />
+              Create Draft Event
+            </Link>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {draftEvents.map((ev) => (
+              <div
+                key={ev.id}
+                className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 transition hover:border-emerald-200 sm:flex-row sm:items-center"
+              >
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900">{ev.title}</h3>
+                    <StatusPill variant="neutral" label="Draft" />
+                    <StatusPill variant="neutral" label="Unpublished" />
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {ev.category || 'Sports'} · {ev.city || 'Venue pending'} ·{' '}
+                    {new Date(ev.startDate).toLocaleDateString('en-IN')} · Capacity{' '}
+                    {ev.maxCapacity}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs">
+                  <Link
+                    to={`/organizer/events/${ev.id}/edit`}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Edit Draft
+                  </Link>
+                  <button
+                    type="button"
+                    onClick={() => setDraftToDelete(ev)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 font-semibold text-rose-700 transition hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
 
       {/* Event Performance Summaries */}
       <Card
@@ -172,7 +297,7 @@ export function OrganizerDashboardPage() {
                     </td>
                     <td className="py-3 pr-4 text-slate-600">{ev.volunteerCount}</td>
                     <td className="py-3">
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         {['Draft', 'ChangesRequested', 'Rejected'].includes(ev.approvalStatus) && (
                           <Link
                             to={`/organizer/events/${ev.id}/edit`}
@@ -180,6 +305,16 @@ export function OrganizerDashboardPage() {
                           >
                             Edit Draft
                           </Link>
+                        )}
+                        {ev.approvalStatus === 'Draft' && ev.publicationStatus === 'Unpublished' && (
+                          <button
+                            type="button"
+                            onClick={() => setDraftToDelete(ev)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 font-semibold text-rose-700 hover:bg-rose-100"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Delete
+                          </button>
                         )}
                         <Link
                           to={`/organizer/events/${ev.id}/manage`}
@@ -220,6 +355,20 @@ export function OrganizerDashboardPage() {
           </ul>
         )}
       </Card>
+
+      <ConfirmDialog
+        open={Boolean(draftToDelete)}
+        title="Delete Draft Event"
+        itemLabel={draftToDelete?.title}
+        message="Are you sure you want to permanently delete this draft event? This action cannot be undone."
+        cancelLabel="Cancel"
+        confirmLabel="Delete"
+        loading={deletingDraft}
+        onCancel={() => {
+          if (!deletingDraft) setDraftToDelete(null);
+        }}
+        onConfirm={handleConfirmDeleteDraft}
+      />
     </div>
   );
 }

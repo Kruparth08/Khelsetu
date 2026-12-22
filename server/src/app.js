@@ -12,9 +12,14 @@ import AppError from './utils/AppError.js';
 
 const app = express();
 
+if (env.isProd || env.TRUST_PROXY) {
+  app.set('trust proxy', 1);
+}
+
 app.use(
   helmet({
     crossOriginResourcePolicy: { policy: 'cross-origin' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
 app.use(

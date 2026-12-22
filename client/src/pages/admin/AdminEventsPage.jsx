@@ -286,6 +286,19 @@ export function AdminEventsPage() {
                   <strong>Required Docs:</strong> {detail.requiredDocuments || 'None specified'}
                 </p>
                 <p className="mt-1">
+                  <strong>Format:</strong> {detail.participationType}
+                  {detail.participationType !== 'Individual' &&
+                  (detail.teamSize || detail.minTeamSize)
+                    ? ` (Team Size: ${
+                        detail.minTeamSize &&
+                        detail.maxTeamSize &&
+                        detail.minTeamSize !== detail.maxTeamSize
+                          ? `${detail.minTeamSize}–${detail.maxTeamSize}`
+                          : detail.teamSize || detail.minTeamSize
+                      } players)`
+                    : ''}
+                </p>
+                <p className="mt-1">
                   <strong>Fee:</strong>{' '}
                   {detail.isFree ? 'Free' : `₹${detail.registrationFee} (+₹${detail.platformCharge})`}
                 </p>

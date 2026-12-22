@@ -47,12 +47,66 @@ function validateEventDatesAndCapacity(payload, registeredCount = 0) {
   }
 }
 
+function normalizeTeamSizeConfig(payload, existing = null) {
+  const effectiveType = payload.participationType ?? existing?.participationType ?? 'Individual';
+  if (effectiveType === 'Individual') {
+    return { teamSize: null, minTeamSize: null, maxTeamSize: null };
+  }
+
+  const fixed = payload.teamSize !== undefined ? payload.teamSize : existing?.teamSize ?? null;
+  const minT =
+    payload.minTeamSize !== undefined ? payload.minTeamSize : existing?.minTeamSize ?? null;
+  const maxT =
+    payload.maxTeamSize !== undefined ? payload.maxTeamSize : existing?.maxTeamSize ?? null;
+
+  if (minT !== null && maxT !== null) {
+    if (!Number.isInteger(minT) || minT < 1 || !Number.isInteger(maxT) || maxT < minT) {
+      throw new AppError(
+        'Minimum and maximum team sizes must be positive whole numbers with max >= min',
+        400,
+        { code: 'INVALID_TEAM_SIZE' }
+      );
+    }
+    return {
+      teamSize: minT === maxT ? minT : fixed,
+      minTeamSize: minT,
+      maxTeamSize: maxT,
+    };
+  }
+
+  if (fixed !== null) {
+    if (!Number.isInteger(fixed) || fixed < 1) {
+      throw new AppError('Team size must be a positive whole number', 400, {
+        code: 'INVALID_TEAM_SIZE',
+      });
+    }
+    return {
+      teamSize: fixed,
+      minTeamSize: fixed,
+      maxTeamSize: fixed,
+    };
+  }
+
+  throw new AppError('Team size is required when Team participation is enabled', 400, {
+    code: 'TEAM_SIZE_REQUIRED',
+  });
+}
+
 function computeWizardProgress(event) {
+  const teamConfigOk =
+    event.participationType === 'Individual' ||
+    Boolean(
+      (event.teamSize && event.teamSize >= 1) ||
+        (event.minTeamSize && event.maxTeamSize && event.minTeamSize <= event.maxTeamSize)
+    );
   const checks = [
     { key: 'Basic Info', ok: Boolean(event.title && event.categoryId && event.description) },
     { key: 'Dates & Window', ok: Boolean(event.startDate && event.endDate && event.regOpenDate && event.regCloseDate) },
     { key: 'Venue', ok: Boolean(event.venueId) },
-    { key: 'Participation & Capacity', ok: Boolean(event.participationType && event.maxCapacity > 0) },
+    {
+      key: 'Participation, Team Size & Capacity',
+      ok: Boolean(event.participationType && event.maxCapacity > 0 && teamConfigOk),
+    },
     { key: 'Pricing', ok: event.isFree || Number(event.registrationFee) >= 0 },
     { key: 'Banner Media', ok: Boolean(event.bannerUrl) },
     { key: 'Rules & Refund Policy', ok: Boolean(event.rules && event.cancellationPolicy) },
@@ -117,6 +171,9 @@ function serializeOrganizerEvent(event) {
     venueId: toIdString(event.venueId),
     eventType: event.eventType,
     participationType: event.participationType,
+    teamSize: event.teamSize ?? null,
+    minTeamSize: event.minTeamSize ?? null,
+    maxTeamSize: event.maxTeamSize ?? null,
     eligibility: event.eligibility,
     ageGroup: event.ageGroup,
     genderDivision: event.genderDivision,
@@ -497,6 +554,7 @@ export const organizerService = {
     }
 
     validateEventDatesAndCapacity(payload, existing?.registeredCount || 0);
+    const teamConfig = normalizeTeamSizeConfig(payload);
 
     let resolvedVenueId = payload.venueId ? BigInt(payload.venueId) : null;
     if (!resolvedVenueId && payload.customVenue) {
@@ -534,6 +592,9 @@ export const organizerService = {
       description: payload.description,
       eventType: payload.eventType || null,
       participationType: payload.participationType,
+      teamSize: teamConfig.teamSize,
+      minTeamSize: teamConfig.minTeamSize,
+      maxTeamSize: teamConfig.maxTeamSize,
       eligibility: payload.eligibility || null,
       ageGroup: payload.ageGroup || null,
       genderDivision: payload.genderDivision || null,
@@ -650,7 +711,11 @@ export const organizerService = {
     }
 
     const progress = computeWizardProgress(existing);
-    if (!existing.venueId || !existing.rules || !existing.cancellationPolicy) {
+    const missingTeamSize =
+      existing.participationType !== 'Individual' &&
+      !existing.teamSize &&
+      !(existing.minTeamSize && existing.maxTeamSize);
+    if (!existing.venueId || !existing.rules || !existing.cancellationPolicy || missingTeamSize) {
       throw new AppError(
         `Complete required sections before submission: ${progress.missingFields.join(', ')}`,
         400,
@@ -688,6 +753,145 @@ export const organizerService = {
     return serializeOrganizerEvent(updated);
   },
 
+  async deleteDraftEvent(organizerId, eventId, { ipAddress } = {}) {
+    const existing = await assertEventOwnership(organizerId, eventId);
+
+    if (existing.approvalStatus !== 'Draft' || existing.publicationStatus !== 'Unpublished') {
+      throw new AppError(
+        'Only unpublished draft events can be deleted. Approved, submitted, or published events cannot be deleted.',
+        400,
+        { code: 'DRAFT_DELETE_NOT_ALLOWED' }
+      );
+    }
+
+    const [
+      registrationCount,
+      paymentCount,
+      refundCount,
+      resultCount,
+      certificateCount,
+      bibHistoryCount,
+      attendanceCount,
+      feedbackCount,
+      incidentCount,
+    ] = await Promise.all([
+      prisma.registration.count({ where: { eventId: existing.id } }),
+      prisma.payment.count({ where: { eventId: existing.id } }),
+      prisma.refundRequest.count({ where: { eventId: existing.id } }),
+      prisma.eventResult.count({ where: { eventId: existing.id } }),
+      prisma.certificate.count({ where: { eventId: existing.id } }),
+      prisma.bibAllocationHistory.count({ where: { eventId: existing.id } }),
+      prisma.attendanceLog.count({ where: { eventId: existing.id } }),
+      prisma.feedback.count({ where: { eventId: existing.id } }),
+      prisma.eventIncident.count({ where: { eventId: existing.id } }),
+    ]);
+
+    if (
+      registrationCount > 0 ||
+      paymentCount > 0 ||
+      refundCount > 0 ||
+      resultCount > 0 ||
+      certificateCount > 0 ||
+      bibHistoryCount > 0 ||
+      attendanceCount > 0 ||
+      feedbackCount > 0 ||
+      incidentCount > 0
+    ) {
+      throw new AppError(
+        'Cannot delete draft event because historical participant, payment, or event records exist.',
+        400,
+        { code: 'HISTORICAL_RECORDS_EXIST' }
+      );
+    }
+
+    const [draftMediaRows, draftAlbumRows] = await Promise.all([
+      prisma.galleryMedia.findMany({
+        where: { eventId: existing.id },
+        select: { imageUrl: true },
+      }),
+      prisma.galleryAlbum.findMany({
+        where: { eventId: existing.id },
+        select: { coverImageUrl: true },
+      }),
+    ]);
+
+    const candidateLocalUploadUrls = [
+      ...new Set(
+        [
+          existing.bannerUrl,
+          existing.thumbnailUrl,
+          ...draftMediaRows.map((m) => m.imageUrl),
+          ...draftAlbumRows.map((a) => a.coverImageUrl),
+        ].filter((u) => typeof u === 'string' && u.startsWith('/uploads/'))
+      ),
+    ];
+
+    await prisma.$transaction(async (tx) => {
+      await tx.notification.deleteMany({ where: { eventId: existing.id } });
+      await tx.teamInvitation.deleteMany({ where: { eventId: existing.id } });
+      await tx.teamMember.deleteMany({ where: { eventId: existing.id } });
+      await tx.eventTeam.deleteMany({ where: { eventId: existing.id } });
+      await tx.tournamentMatch.deleteMany({ where: { eventId: existing.id } });
+      await tx.tournamentRound.deleteMany({ where: { eventId: existing.id } });
+      await tx.volunteerTask.deleteMany({ where: { eventId: existing.id } });
+      await tx.volunteerAssignment.deleteMany({ where: { eventId: existing.id } });
+      await tx.eventSchedule.deleteMany({ where: { eventId: existing.id } });
+      await tx.eventExpense.deleteMany({ where: { eventId: existing.id } });
+      await tx.eventBudget.deleteMany({ where: { eventId: existing.id } });
+      await tx.registrationField.deleteMany({ where: { eventId: existing.id } });
+      await tx.eventChecklistItem.deleteMany({ where: { eventId: existing.id } });
+      await tx.eventAnnouncement.deleteMany({ where: { eventId: existing.id } });
+      await tx.eventSponsor.deleteMany({ where: { eventId: existing.id } });
+      await tx.galleryMedia.deleteMany({ where: { eventId: existing.id } });
+      await tx.galleryAlbum.deleteMany({ where: { eventId: existing.id } });
+      await tx.eventApproval.deleteMany({ where: { eventId: existing.id } });
+      await tx.faq.deleteMany({ where: { eventId: existing.id } });
+      await tx.contactInquiry.deleteMany({ where: { eventId: existing.id } });
+      await tx.event.delete({ where: { id: existing.id } });
+    });
+
+    await recordAuditLog({
+      actorId: organizerId,
+      action: 'ORGANIZER_DELETED_DRAFT_EVENT',
+      entityType: 'Event',
+      entityId: existing.id,
+      details: {
+        title: existing.title,
+        slug: existing.slug,
+        approvalStatus: existing.approvalStatus,
+        publicationStatus: existing.publicationStatus,
+      },
+      ipAddress,
+    });
+
+    const uploadsRoot = path.resolve(process.cwd(), 'uploads');
+    for (const url of candidateLocalUploadUrls) {
+      const [otherEventRefs, otherGalleryRefs, otherAlbumRefs] = await Promise.all([
+        prisma.event.count({
+          where: { OR: [{ bannerUrl: url }, { thumbnailUrl: url }] },
+        }),
+        prisma.galleryMedia.count({
+          where: { imageUrl: url },
+        }),
+        prisma.galleryAlbum.count({
+          where: { coverImageUrl: url },
+        }),
+      ]);
+      if (otherEventRefs === 0 && otherGalleryRefs === 0 && otherAlbumRefs === 0) {
+        const relativePath = url.replace(/^\/uploads\//, '');
+        const resolvedPath = path.resolve(uploadsRoot, relativePath);
+        if (resolvedPath.startsWith(uploadsRoot + path.sep)) {
+          await fs.unlink(resolvedPath).catch(() => {});
+        }
+      }
+    }
+
+    return {
+      deletedId: toIdString(existing.id),
+      title: existing.title,
+    };
+  },
+
   // --- 5.4 & 5.5 Post-Approval Management Workspace ---
   async getEventWorkspace(organizerId, eventId, { search, status } = {}) {
     const event = await assertEventOwnership(organizerId, eventId);
@@ -714,6 +918,7 @@ export const organizerService = {
           participant: {
             select: { id: true, firstName: true, lastName: true, email: true, phoneNo: true },
           },
+          team: { select: { id: true, teamName: true, status: true } },
         },
       }),
       prisma.volunteerAssignment.findMany({
@@ -774,6 +979,9 @@ export const organizerService = {
           email: r.participant.email,
           phoneNo: r.participant.phoneNo,
         },
+        participationMode: r.participationMode,
+        team: r.team ? { id: toIdString(r.team.id), teamName: r.team.teamName, status: r.team.status } : null,
+        teamRegistration: r.customAnswersJson?.teamRegistration || null,
       })),
       volunteers: volunteers.map((v) => ({
         id: toIdString(v.id),
@@ -869,6 +1077,13 @@ export const organizerService = {
       (payload.isFree !== undefined && payload.isFree !== existing.isFree) ||
       (payload.eligibility !== undefined && payload.eligibility !== existing.eligibility);
 
+    const nextTeamConfig =
+      payload.teamSize !== undefined ||
+      payload.minTeamSize !== undefined ||
+      payload.maxTeamSize !== undefined
+        ? normalizeTeamSizeConfig(payload, existing)
+        : null;
+
     const triggersReapproval = existing.approvalStatus === 'Approved' && criticalChanged;
 
     await prisma.$transaction(async (tx) => {
@@ -876,6 +1091,7 @@ export const organizerService = {
         where: { id: existing.id },
         data: {
           ...(payload.maxCapacity !== undefined ? { maxCapacity: payload.maxCapacity } : {}),
+          ...(nextTeamConfig ? nextTeamConfig : {}),
           ...(payload.waitlistEnabled !== undefined
             ? { waitlistEnabled: Boolean(payload.waitlistEnabled) }
             : {}),

@@ -32,6 +32,8 @@ export const organizerService = {
     apiRequest('/api/organizer/events', { method: 'POST', body: payload }),
   updateDraft: (id, payload) =>
     apiRequest(`/api/organizer/events/${id}/draft`, { method: 'PUT', body: payload }),
+  deleteDraft: (id) =>
+    apiRequest(`/api/organizer/events/${id}/draft`, { method: 'DELETE' }),
   submitEvent: (id) =>
     apiRequest(`/api/organizer/events/${id}/submit`, { method: 'POST' }),
   uploadEventImage: (file) => {

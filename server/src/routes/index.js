@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import adminUsersRoutes from './adminUsers.routes.js';
+import aiIntelligenceRoutes from './aiIntelligence.routes.js';
 import authRoutes from './auth.routes.js';
 import healthRoutes from './health.routes.js';
 import notificationsRoutes from './notifications.routes.js';
@@ -24,5 +25,6 @@ router.use('/organizer', organizerRoutes);
 router.use('/participant', participantRoutes);
 router.use('/payments', paymentsRoutes);
 router.use('/volunteer', volunteerRoutes);
+router.use('/ai', aiIntelligenceRoutes);
 
 export default router;

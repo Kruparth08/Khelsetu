@@ -8,7 +8,9 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "test": "node tests/runAllTests.mjs",
     "check": "node src/config/checkSetup.js",
+    "release:check": "node src/config/checkReleaseReadiness.js",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",

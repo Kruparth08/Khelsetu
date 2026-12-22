@@ -1,8 +1,8 @@
-# KhelSetu — Sports Event Management Platform (Phase 1)
+# KhelSetu — Sports Event Management Platform (Phase 1 Complete)
 
-Phase 1 delivers the modular Sports Event Management platform supporting **Admin**, **Organizer**, **Participant**, **Volunteer**, and **Visitor** workflows. (Sports Store / e-commerce modules are intentionally deferred to Phase 2.)
+Phase 1 delivers the end-to-end Sports Event Management platform supporting **Admin**, **Organizer**, **Participant**, **Volunteer**, and **Visitor** workflows across **Modules 1–18**. (Sports Store / e-commerce modules are intentionally deferred to Phase 2.)
 
-This repository implements **Section 1: Project Foundation & Architecture** and **Section 2: Authentication and User Management**.
+See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for Vercel/Render/PostgreSQL production deployment instructions.
 
 ---
 
@@ -11,10 +11,10 @@ This repository implements **Section 1: Project Foundation & Architecture** and 
 | Layer | Technology |
 | --- | --- |
 | **Frontend** | React 19, Vite, Tailwind CSS 4 (`@tailwindcss/vite`), React Router DOM 7, React Hook Form + Zod, Recharts, Lucide React |
-| **Backend** | Node.js, Express 5, Helmet, CORS (`credentials: true`), Cookie Parser, Zod validation, structured JSON logger |
+| **Backend** | Node.js, Express 5, Helmet, CORS (`credentials: true`), Cookie Parser, Express Rate Limit, PDFKit, Zod validation, structured JSON logger |
 | **Database & ORM** | PostgreSQL, Prisma 6 (`@prisma/client`, `prisma`) |
-| **Integrations (Config Ready)** | Cloudinary (banners/avatars/documents), Nodemailer / Resend (transactional email), Razorpay (HMAC signature & webhook verification) |
-| **API Tooling** | Postman collection (`docs/api/khelsetu.postman_collection.json`) |
+| **Integrations** | Cloudinary (banners/avatars/documents), Nodemailer / Resend (transactional email), Razorpay (HMAC signature & webhook verification) |
+| **Deployment & QA** | `render.yaml`, `client/vercel.json`, automated functional & security test suite (`npm test`), release readiness check (`npm run release:check`) |
 
 ---
 

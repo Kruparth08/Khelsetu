@@ -2,6 +2,7 @@ import { LogOut, Settings, Shield, Trophy } from 'lucide-react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { StatusPill } from '../common/StatusPill';
 import { NotificationBell } from '../common/NotificationBell';
+import { ContextAssistantWidget } from '../common/ContextAssistantWidget';
 import { useAuth } from '../../contexts/AuthContext';
 import { cn } from '../../utils/cn';
 
@@ -161,6 +162,7 @@ export function DashboardLayout({ roleLabel, navItems = [] }) {
           <Outlet />
         </main>
       </div>
+      <ContextAssistantWidget />
     </div>
   );
 }

@@ -57,6 +57,7 @@ function serializeRegistration(reg, includeDetails = false) {
         }
       : null,
     team: reg.team ? { id: toIdString(reg.team.id), teamName: reg.team.teamName } : null,
+    teamRegistration: reg.customAnswersJson?.teamRegistration || null,
     latestPayment: latestPayment
       ? {
           id: toIdString(latestPayment.id),
@@ -535,15 +536,206 @@ export const participantService = {
       }
     }
 
+    let preparedInlineTeam = null;
+    let resolvedCustomAnswers = payload.customAnswers || {};
+
     if (payload.participationMode === 'Team') {
-      const team = await prisma.eventTeam.findFirst({
-        where: { id: BigInt(payload.teamId), eventId: eid, captainId: uid },
-      });
-      if (!team) {
-        throw new AppError('You must be the team captain of a valid team for this event', 400, {
-          code: 'INVALID_TEAM',
+      const minRequired = event.minTeamSize ?? event.teamSize ?? null;
+      const maxAllowed = event.maxTeamSize ?? event.teamSize ?? null;
+
+      if (payload.teamId) {
+        const team = await prisma.eventTeam.findFirst({
+          where: { id: BigInt(payload.teamId), eventId: eid, captainId: uid },
+          include: {
+            _count: { select: { members: true } },
+            registrations: {
+              where: { status: { in: ['Pending', 'Confirmed', 'Waitlisted'] } },
+              select: { id: true },
+            },
+          },
         });
+        if (!team) {
+          throw new AppError('You must be the team captain of a valid team for this event', 400, {
+            code: 'INVALID_TEAM',
+          });
+        }
+        if (team.registrations.length > 0) {
+          throw new AppError(`Team "${team.teamName}" is already registered for this event`, 409, {
+            code: 'DUPLICATE_TEAM_REGISTRATION',
+          });
+        }
+        const memberCount = team._count.members;
+        if (minRequired !== null && memberCount < minRequired) {
+          throw new AppError(
+            `Team "${team.teamName}" needs at least ${minRequired} member(s) before registering (currently ${memberCount}).`,
+            400,
+            { code: 'TEAM_SIZE_TOO_SMALL' }
+          );
+        }
+        if (maxAllowed !== null && memberCount > maxAllowed) {
+          throw new AppError(
+            `Team "${team.teamName}" exceeds the maximum allowed ${maxAllowed} member(s) (currently ${memberCount}).`,
+            400,
+            { code: 'TEAM_SIZE_EXCEEDED' }
+          );
+        }
+      } else {
+        const cleanTeamName = String(payload.teamName || '').trim();
+        const submittedMembers = payload.teamMembers || [];
+        const memberCount = submittedMembers.length;
+
+        if (minRequired !== null && maxAllowed !== null) {
+          if (memberCount < minRequired || memberCount > maxAllowed) {
+            throw new AppError(
+              minRequired === maxAllowed
+                ? `Exact team size of ${minRequired} member(s) is required for this event (submitted ${memberCount}).`
+                : `Team size must be between ${minRequired} and ${maxAllowed} member(s) (submitted ${memberCount}).`,
+              400,
+              { code: 'INVALID_TEAM_SIZE' }
+            );
+          }
+        } else if (memberCount < 1) {
+          throw new AppError('At least 1 team member is required', 400, {
+            code: 'INVALID_TEAM_SIZE',
+          });
+        }
+
+        // Prevent duplicate participants within the same team (matching email or phone digits)
+        const seenEmails = new Set();
+        const seenPhones = new Set();
+        const normalizedMembers = [];
+        for (let idx = 0; idx < submittedMembers.length; idx += 1) {
+          const m = submittedMembers[idx];
+          const emailNorm = String(m.email || '').trim().toLowerCase();
+          const phoneNorm = String(m.phoneNo || '').trim();
+          const phoneDigits = phoneNorm.replace(/\D/g, '');
+
+          if (seenEmails.has(emailNorm) || (phoneDigits.length >= 7 && seenPhones.has(phoneDigits))) {
+            throw new AppError(
+              `Duplicate participant detected within the team at Team Member #${idx + 1} (${m.fullName}). Each member must be unique.`,
+              400,
+              { code: 'DUPLICATE_TEAM_MEMBER' }
+            );
+          }
+          seenEmails.add(emailNorm);
+          if (phoneDigits.length >= 7) seenPhones.add(phoneDigits);
+          normalizedMembers.push({
+            slot: idx + 1,
+            fullName: String(m.fullName || '').trim(),
+            email: emailNorm,
+            phoneNo: phoneNorm,
+            roleLabel: m.roleLabel || 'Player',
+          });
+        }
+
+        // Prevent duplicate team name or duplicate participant across active event registrations
+        const [existingTeamName, existingCaptainMembership, activeEventRegs] = await Promise.all([
+          prisma.eventTeam.findFirst({
+            where: { eventId: eid, teamName: { equals: cleanTeamName, mode: 'insensitive' } },
+            include: {
+              registrations: {
+                where: { status: { in: ['Pending', 'Confirmed', 'Waitlisted'] } },
+                select: { id: true },
+              },
+            },
+          }),
+          prisma.teamMember.findUnique({
+            where: { eventId_userId: { eventId: eid, userId: uid } },
+          }),
+          prisma.registration.findMany({
+            where: {
+              eventId: eid,
+              status: { in: ['Pending', 'Confirmed', 'Waitlisted'] },
+            },
+            select: { id: true, customAnswersJson: true },
+          }),
+        ]);
+
+        if (existingTeamName && existingTeamName.registrations.length > 0) {
+          throw new AppError(`Team name "${cleanTeamName}" is already registered for this event`, 409, {
+            code: 'DUPLICATE_TEAM_NAME',
+          });
+        }
+        if (existingCaptainMembership) {
+          throw new AppError('You are already part of another team for this event', 409, {
+            code: 'ALREADY_IN_EVENT_TEAM',
+          });
+        }
+
+        for (const r of activeEventRegs) {
+          const priorMembers = r.customAnswersJson?.teamRegistration?.members || [];
+          for (const pm of priorMembers) {
+            const priorEmail = String(pm.email || '').trim().toLowerCase();
+            if (priorEmail && seenEmails.has(priorEmail)) {
+              throw new AppError(
+                `Participant ${priorEmail} is already included in another active team registration for this event`,
+                409,
+                { code: 'DUPLICATE_EVENT_PARTICIPANT' }
+              );
+            }
+          }
+        }
+
+        const teamSnapshot = {
+          teamName: cleanTeamName,
+          configuredMinSize: minRequired,
+          configuredMaxSize: maxAllowed,
+          captain: {
+            fullName: String(payload.teamCaptain.fullName).trim(),
+            email: String(payload.teamCaptain.email).trim().toLowerCase(),
+            phoneNo: String(payload.teamCaptain.phoneNo).trim(),
+          },
+          members: normalizedMembers,
+        };
+        resolvedCustomAnswers = {
+          ...resolvedCustomAnswers,
+          teamRegistration: teamSnapshot,
+        };
+        preparedInlineTeam = {
+          cleanTeamName,
+          reuseTeamId: existingTeamName ? existingTeamName.id : null,
+        };
       }
+    }
+
+    async function resolveTeamIdInTx(tx, isConfirmed) {
+      if (payload.teamId) {
+        if (isConfirmed) {
+          await tx.eventTeam.update({
+            where: { id: BigInt(payload.teamId) },
+            data: { status: 'Confirmed' },
+          });
+        }
+        return BigInt(payload.teamId);
+      }
+      if (!preparedInlineTeam) return null;
+      if (preparedInlineTeam.reuseTeamId) {
+        const updatedTeam = await tx.eventTeam.update({
+          where: { id: preparedInlineTeam.reuseTeamId },
+          data: {
+            captainId: uid,
+            status: isConfirmed ? 'Confirmed' : 'Draft',
+          },
+        });
+        await tx.teamMember.upsert({
+          where: { eventId_userId: { eventId: eid, userId: uid } },
+          update: { teamId: updatedTeam.id, roleLabel: 'Captain' },
+          create: { teamId: updatedTeam.id, eventId: eid, userId: uid, roleLabel: 'Captain' },
+        });
+        return updatedTeam.id;
+      }
+      const createdTeam = await tx.eventTeam.create({
+        data: {
+          eventId: eid,
+          captainId: uid,
+          teamName: preparedInlineTeam.cleanTeamName,
+          status: isConfirmed ? 'Confirmed' : 'Draft',
+        },
+      });
+      await tx.teamMember.create({
+        data: { teamId: createdTeam.id, eventId: eid, userId: uid, roleLabel: 'Captain' },
+      });
+      return createdTeam.id;
     }
 
     const totalFee = event.isFree
@@ -554,17 +746,18 @@ export const participantService = {
 
     if (isAtCapacity && event.waitlistEnabled) {
       const created = await prisma.$transaction(async (tx) => {
+        const resolvedTeamId = await resolveTeamIdInTx(tx, false);
         const reg = await tx.registration.create({
           data: {
             eventId: eid,
             participantId: uid,
-            teamId: payload.teamId ? BigInt(payload.teamId) : null,
+            teamId: resolvedTeamId,
             participationMode: payload.participationMode,
             registrationCode,
             status: 'Waitlisted',
             attendanceStatus: 'NotCheckedIn',
             requiredDocUrl: payload.requiredDocUrl || null,
-            customAnswersJson: payload.customAnswers || {},
+            customAnswersJson: resolvedCustomAnswers,
             rulesAcceptedAt: now,
             feeAmount: totalFee,
           },
@@ -605,11 +798,12 @@ export const participantService = {
     if (event.isFree || totalFee === 0) {
       const qr = makeQrTokenBundle(registrationCode);
       const created = await prisma.$transaction(async (tx) => {
+        const resolvedTeamId = await resolveTeamIdInTx(tx, true);
         const reg = await tx.registration.create({
           data: {
             eventId: eid,
             participantId: uid,
-            teamId: payload.teamId ? BigInt(payload.teamId) : null,
+            teamId: resolvedTeamId,
             participationMode: payload.participationMode,
             registrationCode,
             status: 'Confirmed',
@@ -617,7 +811,7 @@ export const participantService = {
             qrTokenHash: qr.qrTokenHash,
             qrTokenPreview: qr.qrTokenPreview,
             requiredDocUrl: payload.requiredDocUrl || null,
-            customAnswersJson: payload.customAnswers || {},
+            customAnswersJson: resolvedCustomAnswers,
             rulesAcceptedAt: now,
             feeAmount: 0,
           },
@@ -686,17 +880,18 @@ export const participantService = {
       receipt: registrationCode,
     });
     const created = await prisma.$transaction(async (tx) => {
+      const resolvedTeamId = await resolveTeamIdInTx(tx, false);
       const reg = await tx.registration.create({
         data: {
           eventId: eid,
           participantId: uid,
-          teamId: payload.teamId ? BigInt(payload.teamId) : null,
+          teamId: resolvedTeamId,
           participationMode: payload.participationMode,
           registrationCode,
           status: 'Pending',
           attendanceStatus: 'NotCheckedIn',
           requiredDocUrl: payload.requiredDocUrl || null,
-          customAnswersJson: payload.customAnswers || {},
+          customAnswersJson: resolvedCustomAnswers,
           rulesAcceptedAt: now,
           feeAmount: totalFee,
         },
@@ -809,6 +1004,12 @@ export const participantService = {
           qrTokenPreview: qr.qrTokenPreview,
         },
       });
+      if (reg.teamId) {
+        await tx.eventTeam.update({
+          where: { id: reg.teamId },
+          data: { status: 'Confirmed' },
+        });
+      }
       await tx.registrationStatusHistory.create({
         data: {
           registrationId: reg.id,
@@ -1179,7 +1380,17 @@ export const participantService = {
         include: {
           team: {
             include: {
-              event: { select: { id: true, title: true, slug: true, startDate: true } },
+              event: {
+                select: {
+                  id: true,
+                  title: true,
+                  slug: true,
+                  startDate: true,
+                  teamSize: true,
+                  minTeamSize: true,
+                  maxTeamSize: true,
+                },
+              },
               members: {
                 include: {
                   user: { select: { id: true, firstName: true, lastName: true, email: true } },
@@ -1212,7 +1423,7 @@ export const participantService = {
           executionStatus: 'Upcoming',
           participationType: { in: ['Team', 'Both'] },
         },
-        select: { id: true, title: true, slug: true },
+        select: { id: true, title: true, slug: true, teamSize: true, minTeamSize: true, maxTeamSize: true },
       }),
     ]);
 
@@ -1302,10 +1513,24 @@ export const participantService = {
     const uid = BigInt(participantId);
     const tid = BigInt(teamId);
 
-    const team = await prisma.eventTeam.findUnique({ where: { id: tid } });
+    const team = await prisma.eventTeam.findUnique({
+      where: { id: tid },
+      include: {
+        event: { select: { id: true, teamSize: true, minTeamSize: true, maxTeamSize: true } },
+        _count: { select: { members: true } },
+      },
+    });
     if (!team) throw new AppError('Team not found', 404, { code: 'TEAM_NOT_FOUND' });
     if (team.captainId !== uid) {
       throw new AppError('Only the team captain can invite members', 403, { code: 'FORBIDDEN' });
+    }
+    const maxAllowed = team.event?.maxTeamSize ?? team.event?.teamSize ?? null;
+    if (maxAllowed !== null && team._count.members >= maxAllowed) {
+      throw new AppError(
+        `This team has already reached the maximum team size (${maxAllowed} member(s)) for this event`,
+        400,
+        { code: 'TEAM_FULL' }
+      );
     }
 
     const invitedUser = await prisma.user.findUnique({ where: { email: invitedEmail } });
@@ -1347,7 +1572,17 @@ export const participantService = {
   async respondToInvitation(participantId, invitationId, { decision }, { ipAddress } = {}) {
     const uid = BigInt(participantId);
     const user = await prisma.user.findUnique({ where: { id: uid }, select: { email: true } });
-    const inv = await prisma.teamInvitation.findUnique({ where: { id: BigInt(invitationId) } });
+    const inv = await prisma.teamInvitation.findUnique({
+      where: { id: BigInt(invitationId) },
+      include: {
+        team: {
+          include: {
+            event: { select: { teamSize: true, minTeamSize: true, maxTeamSize: true } },
+            _count: { select: { members: true } },
+          },
+        },
+      },
+    });
 
     if (!inv || inv.status !== 'Pending') {
       throw new AppError('Pending invitation not found', 404, { code: 'INVITATION_NOT_FOUND' });
@@ -1360,6 +1595,14 @@ export const participantService = {
     }
 
     if (decision === 'Accepted') {
+      const maxAllowed = inv.team?.event?.maxTeamSize ?? inv.team?.event?.teamSize ?? null;
+      if (maxAllowed !== null && (inv.team?._count?.members || 0) >= maxAllowed) {
+        throw new AppError(
+          `Cannot join: team has already reached the maximum team size of ${maxAllowed} member(s)`,
+          400,
+          { code: 'TEAM_FULL' }
+        );
+      }
       const conflict = await prisma.teamMember.findUnique({
         where: { eventId_userId: { eventId: inv.eventId, userId: uid } },
       });

@@ -14,6 +14,7 @@ import {
 import { Link } from 'react-router-dom';
 import { StatusPill } from '../../components/common/StatusPill';
 import { Card } from '../../components/ui/Card';
+import { aiService } from '../../services/aiService';
 import { participantService } from '../../services/participantService';
 import { participantPhase11Service } from '../../services/phase11_12Service';
 
@@ -27,6 +28,7 @@ const REG_TONE = {
 export function ParticipantDashboardPage() {
   const [data, setData] = useState(null);
   const [achievements, setAchievements] = useState(null);
+  const [aiRecommendations, setAiRecommendations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -35,11 +37,13 @@ export function ParticipantDashboardPage() {
     Promise.all([
       participantService.getOverview(),
       participantPhase11Service.getAchievements().catch(() => null),
+      aiService.getRecommendations({ limit: 4 }).catch(() => null),
     ])
-      .then(([res, achRes]) => {
+      .then(([res, achRes, recRes]) => {
         if (active) {
           setData(res.data || null);
           setAchievements(achRes?.data || null);
+          setAiRecommendations(recRes?.data?.recommendations || []);
         }
       })
       .catch((err) => {
@@ -333,13 +337,13 @@ export function ParticipantDashboardPage() {
       </div>
 
       {/* Recommendations */}
-      {(data?.recommendations || []).length > 0 && (
+      {(aiRecommendations.length > 0 || (data?.recommendations || []).length > 0) && (
         <Card
           title="Recommended Events For You"
-          subtitle="Matched to your preferred sports interests and city"
+          subtitle="Rule-matched using your sports interests, registration history, preferred city, and open capacity"
         >
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {data.recommendations.map((ev) => (
+            {(aiRecommendations.length > 0 ? aiRecommendations : data.recommendations).map((ev) => (
               <Link
                 key={ev.id}
                 to={`/events/${ev.slug}`}
@@ -349,11 +353,30 @@ export function ParticipantDashboardPage() {
                   <img src={ev.bannerUrl} alt={ev.title} className="h-24 w-full object-cover" />
                 )}
                 <div className="p-3 text-xs">
-                  <span className="font-semibold text-sky-700">{ev.category}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-sky-700">{ev.category}</span>
+                    {ev.matchScore ? (
+                      <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                        {ev.matchScore}% Match
+                      </span>
+                    ) : null}
+                  </div>
                   <p className="mt-0.5 line-clamp-2 font-bold text-slate-900">{ev.title}</p>
                   <p className="mt-1 text-slate-500">
-                    {ev.isFree ? 'Free' : `₹${ev.registrationFee}`} · {ev.venue}
+                    {ev.isFree ? 'Free' : `₹${ev.registrationFee}`} · {ev.city || ev.venue || 'TBD'}
                   </p>
+                  {ev.matchReasons?.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {ev.matchReasons.slice(0, 2).map((reason) => (
+                        <span
+                          key={reason}
+                          className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600"
+                        >
+                          {reason}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </Link>
             ))}

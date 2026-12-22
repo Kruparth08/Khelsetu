@@ -93,6 +93,17 @@ export const organizerController = {
     }
   },
 
+  async deleteDraftEvent(req, res, next) {
+    try {
+      const result = await organizerService.deleteDraftEvent(req.user.id, req.params.id, {
+        ipAddress: req.ip,
+      });
+      return sendSuccess(res, { message: 'Draft event deleted successfully', data: result });
+    } catch (err) {
+      return next(err);
+    }
+  },
+
   async submitForApproval(req, res, next) {
     try {
       const event = await organizerService.submitForApproval(req.user.id, req.params.id, {

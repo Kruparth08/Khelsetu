@@ -6,6 +6,7 @@ import { useApiHealth } from '../../hooks/useApiHealth';
 import { cn } from '../../utils/cn';
 import { StatusPill } from '../common/StatusPill';
 import { NotificationBell } from '../common/NotificationBell';
+import { ContextAssistantWidget } from '../common/ContextAssistantWidget';
 
 const PUBLIC_NAV_ITEMS = [
   { to: '/', label: 'Home', end: true },
@@ -286,6 +287,7 @@ export function MainLayout() {
           © {new Date().getFullYear()} KhelSetu Sports Event Management Platform. Phase 1 Build.
         </div>
       </footer>
+      <ContextAssistantWidget />
     </div>
   );
 }

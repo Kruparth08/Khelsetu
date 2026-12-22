@@ -3,6 +3,17 @@ import { VOLUNTEER_ASSIGNMENT_STATUSES } from './volunteer.validator.js';
 
 const phoneRegex = /^[+]?[0-9\s()-]{10,18}$/;
 
+const optionalWholeTeamSize = z.preprocess(
+  (v) => (v === '' || v === null || v === undefined ? null : v),
+  z.coerce
+    .number({ invalid_type_error: 'Team size must be a positive whole number' })
+    .int('Team size must be a positive whole number')
+    .min(1, 'Team size must be a positive whole number (minimum 1)')
+    .max(25, 'Team size cannot exceed 25')
+    .nullable()
+    .optional()
+);
+
 export const organizerProfileSchema = z.object({
   organizationType: z.string().trim().max(80).nullable().optional(),
   organizationName: z.string().trim().min(2, 'Organization name is required').max(150),
@@ -70,6 +81,9 @@ export const eventDraftSchema = z.object({
     .optional(),
 
   participationType: z.enum(['Individual', 'Team', 'Both']).default('Individual'),
+  teamSize: optionalWholeTeamSize,
+  minTeamSize: optionalWholeTeamSize,
+  maxTeamSize: optionalWholeTeamSize,
   eligibility: z.string().trim().max(200).nullable().optional(),
   ageGroup: z.string().trim().max(100).nullable().optional(),
   genderDivision: z.string().trim().max(80).nullable().optional(),
@@ -116,10 +130,36 @@ export const eventDraftSchema = z.object({
         .optional(),
     })
     .optional(),
+}).superRefine((data, ctx) => {
+  if (data.participationType === 'Team' || data.participationType === 'Both') {
+    const hasFixed = typeof data.teamSize === 'number' && data.teamSize >= 1;
+    const hasRange = typeof data.minTeamSize === 'number' && typeof data.maxTeamSize === 'number';
+    if (!hasFixed && !hasRange) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['teamSize'],
+        message: 'Team Size is required when Team participation is enabled',
+      });
+    }
+    if (
+      typeof data.minTeamSize === 'number' &&
+      typeof data.maxTeamSize === 'number' &&
+      data.minTeamSize > data.maxTeamSize
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['maxTeamSize'],
+        message: 'Maximum team size must be greater than or equal to minimum team size',
+      });
+    }
+  }
 });
 
 export const postApprovalManageSchema = z.object({
   maxCapacity: z.coerce.number().int().positive().optional(),
+  teamSize: optionalWholeTeamSize,
+  minTeamSize: optionalWholeTeamSize,
+  maxTeamSize: optionalWholeTeamSize,
   waitlistEnabled: z.boolean().optional(),
   regCloseDate: z
     .string()

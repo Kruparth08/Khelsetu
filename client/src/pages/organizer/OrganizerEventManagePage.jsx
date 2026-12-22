@@ -469,6 +469,14 @@ export function OrganizerEventManagePage() {
                       <td className="py-2 pr-3">
                         <p className="font-semibold text-slate-900">{r.participant.name}</p>
                         <p className="text-slate-500">{r.participant.email}</p>
+                        {r.team && (
+                          <p className="mt-0.5 text-[11px] font-semibold text-emerald-700">
+                            Team: {r.team.teamName}
+                            {r.teamRegistration?.members?.length
+                              ? ` (${r.teamRegistration.members.length} members)`
+                              : ''}
+                          </p>
+                        )}
                       </td>
                       <td className="py-2 pr-3">{r.bibNumber || '—'}</td>
                       <td className="py-2 pr-3">

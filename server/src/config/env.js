@@ -22,6 +22,12 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === 'true'),
+  COOKIE_SAME_SITE: z.enum(['lax', 'strict', 'none']).optional(),
+  TRUST_PROXY: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
+  LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
   CLOUDINARY_API_KEY: z.string().optional().default(''),
   CLOUDINARY_API_SECRET: z.string().optional().default(''),
@@ -48,6 +54,15 @@ const data = parsed.data;
 
 if (data.NODE_ENV === 'production' && !data.DATABASE_URL) {
   console.error('DATABASE_URL is required in production mode.');
+  process.exit(1);
+}
+
+if (
+  data.NODE_ENV === 'production' &&
+  (data.JWT_SECRET.startsWith('khelsetu_dev_') ||
+    data.JWT_REFRESH_SECRET.startsWith('khelsetu_dev_'))
+) {
+  console.error('Production JWT_SECRET and JWT_REFRESH_SECRET must not use development defaults.');
   process.exit(1);
 }
 

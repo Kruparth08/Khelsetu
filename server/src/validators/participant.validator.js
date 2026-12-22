@@ -33,10 +33,32 @@ export const participantProfileUpdateSchema = z.object({
   preferredCity: z.string().trim().max(100).nullable().optional(),
 });
 
+const teamCaptainSchema = z.object({
+  fullName: z.string().trim().min(2, 'Captain full name is required').max(120),
+  email: z.string().trim().toLowerCase().email('Enter a valid captain email'),
+  phoneNo: z
+    .string()
+    .trim()
+    .refine((v) => phoneRegex.test(v), 'Enter a valid captain phone number'),
+});
+
+const teamRosterMemberSchema = z.object({
+  fullName: z.string().trim().min(2, 'Member full name is required').max(120),
+  email: z.string().trim().toLowerCase().email('Enter a valid member email'),
+  phoneNo: z
+    .string()
+    .trim()
+    .refine((v) => phoneRegex.test(v), 'Enter a valid member phone number'),
+  roleLabel: z.string().trim().max(50).optional().default('Player'),
+});
+
 export const registerEventBodySchema = z
   .object({
     participationMode: z.enum(['Individual', 'Team']).default('Individual'),
     teamId: z.coerce.number().int().positive().nullable().optional(),
+    teamName: z.string().trim().min(2, 'Team name must be at least 2 characters').max(120).optional(),
+    teamCaptain: teamCaptainSchema.optional(),
+    teamMembers: z.array(teamRosterMemberSchema).max(500).optional(),
     acceptRules: z.literal(true, {
       errorMap: () => ({ message: 'You must accept event rules and terms before registering' }),
     }),
@@ -51,10 +73,20 @@ export const registerEventBodySchema = z
       })
       .optional(),
   })
-  .refine(
-    (d) => d.participationMode !== 'Team' || Boolean(d.teamId),
-    { message: 'Select a team for Team registration', path: ['teamId'] }
-  );
+  .superRefine((d, ctx) => {
+    if (d.participationMode === 'Team') {
+      const hasExistingTeam = Boolean(d.teamId);
+      const hasInlineRoster =
+        Boolean(d.teamName) && Boolean(d.teamCaptain) && Array.isArray(d.teamMembers) && d.teamMembers.length > 0;
+      if (!hasExistingTeam && !hasInlineRoster) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['teamMembers'],
+          message: 'Provide Team Name, Captain details, and required Team Members (or select an existing team)',
+        });
+      }
+    }
+  });
 
 export const failPaymentBodySchema = z.object({
   gatewayOrderId: z.string().trim().min(5),

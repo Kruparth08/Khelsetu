@@ -260,6 +260,29 @@ export function ParticipantRegistrationDetailPage() {
             )}
           </Card>
 
+          {reg.teamRegistration && (
+            <Card
+              title={`Team Registration: ${reg.teamRegistration.teamName}`}
+              subtitle={`Captain: ${reg.teamRegistration.captain?.fullName} (${reg.teamRegistration.captain?.email} · ${reg.teamRegistration.captain?.phoneNo})`}
+            >
+              <div className="space-y-1.5 text-xs">
+                {(reg.teamRegistration.members || []).map((m) => (
+                  <div
+                    key={m.slot}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2"
+                  >
+                    <span>
+                      <strong>#{m.slot} {m.fullName}</strong> · {m.roleLabel || 'Player'}
+                    </span>
+                    <span className="text-slate-500">
+                      {m.email} · {m.phoneNo}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
           {reg.statusHistory?.length > 0 && (
             <Card title="Registration Status History">
               <div className="space-y-2 text-xs">

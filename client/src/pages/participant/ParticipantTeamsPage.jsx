@@ -141,6 +141,11 @@ export function ParticipantTeamsPage() {
             {data.teamEligibleEvents.map((ev) => (
               <option key={ev.id} value={ev.id}>
                 {ev.title}
+                {ev.minTeamSize && ev.maxTeamSize && ev.minTeamSize !== ev.maxTeamSize
+                  ? ` (Team Size: ${ev.minTeamSize}–${ev.maxTeamSize})`
+                  : ev.teamSize || ev.minTeamSize
+                    ? ` (Team Size: ${ev.teamSize || ev.minTeamSize})`
+                    : ''}
               </option>
             ))}
           </select>
@@ -182,7 +187,17 @@ export function ParticipantTeamsPage() {
                 </div>
 
                 <div className="mt-3 space-y-1">
-                  <p className="font-semibold text-slate-600">Roster ({t.members.length}):</p>
+                  <p className="font-semibold text-slate-600">
+                    Roster ({t.members.length}
+                    {t.event?.minTeamSize &&
+                    t.event?.maxTeamSize &&
+                    t.event.minTeamSize !== t.event.maxTeamSize
+                      ? ` / ${t.event.minTeamSize}–${t.event.maxTeamSize} required`
+                      : t.event?.teamSize || t.event?.minTeamSize
+                        ? ` / ${t.event.teamSize || t.event.minTeamSize} required`
+                        : ''}
+                    ):
+                  </p>
                   {t.members.map((m) => (
                     <div key={m.id} className="flex justify-between rounded bg-slate-50 px-2.5 py-1">
                       <span>{m.name}</span>

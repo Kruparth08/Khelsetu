@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Image as ImageIcon, X } from 'lucide-react';
+import { Image as ImageIcon, Search, ShieldCheck, X } from 'lucide-react';
+import { aiService } from '../../services/aiService';
 import { publicService } from '../../services/publicService';
 
 export function GalleryPage() {
   const [albums, setAlbums] = useState([]);
   const [media, setMedia] = useState([]);
   const [selectedAlbum, setSelectedAlbum] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [consentMode, setConsentMode] = useState(false);
   const [lightbox, setLightbox] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -13,10 +16,20 @@ export function GalleryPage() {
   useEffect(() => {
     let active = true;
     setLoading(true);
-    publicService
-      .getGallery({ albumSlug: selectedAlbum })
+    setError('');
+    const cleanQ = searchQuery.trim();
+    const request = cleanQ
+      ? aiService.findConsentedPhotos({ q: cleanQ })
+      : publicService.getGallery({ albumSlug: selectedAlbum });
+
+    request
       .then((res) => {
-        if (active) {
+        if (!active) return;
+        if (cleanQ) {
+          setConsentMode(true);
+          setMedia(res.data?.media || []);
+        } else {
+          setConsentMode(false);
           setAlbums(res.data?.albums || []);
           setMedia(res.data?.media || []);
         }
@@ -30,19 +43,42 @@ export function GalleryPage() {
     return () => {
       active = false;
     };
-  }, [selectedAlbum]);
+  }, [selectedAlbum, searchQuery]);
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
-          <ImageIcon className="h-6 w-6 text-emerald-600" />
-          Public Event Gallery
-        </h1>
-        <p className="text-sm text-slate-500">
-          Albums and published photography across KhelSetu sports events
-        </p>
+      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+        <div>
+          <h1 className="flex items-center gap-2 text-2xl font-bold text-slate-900">
+            <ImageIcon className="h-6 w-6 text-emerald-600" />
+            Public Event Gallery
+          </h1>
+          <p className="text-sm text-slate-500">
+            Albums and consent-verified event photography across KhelSetu sports events
+          </p>
+        </div>
+
+        <div className="relative w-full sm:w-72">
+          <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-slate-400" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Find consent-verified photos by event or tag..."
+            aria-label="Search consent-verified gallery photos"
+            className="w-full rounded-xl border border-slate-300 bg-white py-2 pr-3 pl-9 text-xs focus:border-emerald-500 focus:outline-none"
+          />
+        </div>
       </div>
+
+      {consentMode && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-800">
+          <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+          <span>
+            Privacy-First Photo Finder active: displaying only published photos with verified participant consent.
+          </span>
+        </div>
+      )}
 
       {albums.length > 0 && (
         <div className="flex flex-wrap gap-2">

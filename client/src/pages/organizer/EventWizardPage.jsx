@@ -65,6 +65,10 @@ export function EventWizardPage() {
     venueId: '',
     customVenue: { name: '', addressLine: '', city: '', state: '', postalCode: '', mapLink: '' },
     participationType: 'Individual',
+    teamSizeMode: 'fixed',
+    teamSize: '',
+    minTeamSize: '',
+    maxTeamSize: '',
     eligibility: '',
     ageGroup: '',
     genderDivision: 'Open',
@@ -127,6 +131,13 @@ export function EventWizardPage() {
           venueId: ev.venueId || '',
           customVenue: { name: '', addressLine: '', city: '', state: '', postalCode: '', mapLink: '' },
           participationType: ev.participationType || 'Individual',
+          teamSizeMode:
+            ev.minTeamSize && ev.maxTeamSize && ev.minTeamSize !== ev.maxTeamSize
+              ? 'range'
+              : 'fixed',
+          teamSize: ev.teamSize ?? ev.minTeamSize ?? '',
+          minTeamSize: ev.minTeamSize ?? ev.teamSize ?? '',
+          maxTeamSize: ev.maxTeamSize ?? ev.teamSize ?? '',
           eligibility: ev.eligibility || '',
           ageGroup: ev.ageGroup || '',
           genderDivision: ev.genderDivision || 'Open',
@@ -165,12 +176,54 @@ export function EventWizardPage() {
     return cat?.subcategories || [];
   }, [refData.categories, form.categoryId]);
 
+  const teamSizeValidation = useMemo(() => {
+    if (form.participationType === 'Individual') {
+      return { valid: true, error: '' };
+    }
+    const isPositiveWhole = (val) => {
+      if (val === '' || val === null || val === undefined) return false;
+      const num = Number(val);
+      return Number.isInteger(num) && num >= 1 && num <= 500;
+    };
+    if (form.teamSizeMode === 'range') {
+      if (!isPositiveWhole(form.minTeamSize) || !isPositiveWhole(form.maxTeamSize)) {
+        return {
+          valid: false,
+          error: 'Enter positive whole numbers for both Minimum and Maximum Team Size.',
+        };
+      }
+      if (Number(form.minTeamSize) > Number(form.maxTeamSize)) {
+        return {
+          valid: false,
+          error: 'Maximum team size must be greater than or equal to minimum team size.',
+        };
+      }
+      return { valid: true, error: '' };
+    }
+    if (!isPositiveWhole(form.teamSize)) {
+      return {
+        valid: false,
+        error: 'Team Size is required and must be a positive whole number (minimum 1).',
+      };
+    }
+    return { valid: true, error: '' };
+  }, [
+    form.participationType,
+    form.teamSizeMode,
+    form.teamSize,
+    form.minTeamSize,
+    form.maxTeamSize,
+  ]);
+
   const progress = useMemo(() => {
     const checks = [
       { label: 'Basic Info', ok: Boolean(form.title.trim().length >= 3 && form.categoryId && form.description.trim().length >= 10) },
       { label: 'Dates & Reg Window', ok: Boolean(form.startDate && form.endDate && form.regOpenDate && form.regCloseDate) },
       { label: 'Venue', ok: Boolean(form.venueMode === 'existing' ? form.venueId : form.customVenue.name && form.customVenue.city) },
-      { label: 'Participation & Capacity', ok: Boolean(form.participationType && Number(form.maxCapacity) > 0) },
+      {
+        label: 'Participation, Team Size & Capacity',
+        ok: Boolean(form.participationType && Number(form.maxCapacity) > 0 && teamSizeValidation.valid),
+      },
       { label: 'Pricing', ok: form.isFree || Number(form.registrationFee) >= 0 },
       { label: 'Banner Media', ok: Boolean(form.bannerUrl) },
       { label: 'Rules & Refund Policy', ok: Boolean(form.rules.trim() && form.cancellationPolicy.trim()) },
@@ -181,9 +234,27 @@ export function EventWizardPage() {
       percent: Math.round((doneCount / checks.length) * 100),
       missing: checks.filter((c) => !c.ok).map((c) => c.label),
     };
-  }, [form]);
+  }, [form, teamSizeValidation.valid]);
 
   function buildPayload() {
+    let teamFields = { teamSize: null, minTeamSize: null, maxTeamSize: null };
+    if (form.participationType !== 'Individual') {
+      if (form.teamSizeMode === 'range') {
+        teamFields = {
+          teamSize: null,
+          minTeamSize: form.minTeamSize === '' ? null : Number(form.minTeamSize),
+          maxTeamSize: form.maxTeamSize === '' ? null : Number(form.maxTeamSize),
+        };
+      } else {
+        const fixedVal = form.teamSize === '' ? null : Number(form.teamSize);
+        teamFields = {
+          teamSize: fixedVal,
+          minTeamSize: fixedVal,
+          maxTeamSize: fixedVal,
+        };
+      }
+    }
+
     return {
       title: form.title,
       categoryId: Number(form.categoryId),
@@ -203,6 +274,7 @@ export function EventWizardPage() {
           ? { customVenue: form.customVenue }
           : {}),
       participationType: form.participationType,
+      ...teamFields,
       eligibility: form.eligibility,
       ageGroup: form.ageGroup,
       genderDivision: form.genderDivision,
@@ -237,6 +309,10 @@ export function EventWizardPage() {
     setMsg({ type: '', text: '' });
     if (!form.title || !form.categoryId || !form.description || !form.startDate || !form.endDate || !form.regOpenDate || !form.regCloseDate) {
       setMsg({ type: 'error', text: 'Fill Basic Info (Step 1) and Dates (Step 2) before saving a draft.' });
+      return null;
+    }
+    if (!teamSizeValidation.valid) {
+      setMsg({ type: 'error', text: teamSizeValidation.error });
       return null;
     }
     setSaving(true);
@@ -730,7 +806,9 @@ export function EventWizardPage() {
         {step === 3 && (
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-medium text-slate-700">Participation Type</label>
+              <label className="block text-xs font-medium text-slate-700">
+                Participation Type *
+              </label>
               <select
                 value={form.participationType}
                 onChange={(e) => setForm((p) => ({ ...p, participationType: e.target.value }))}
@@ -740,6 +818,10 @@ export function EventWizardPage() {
                 <option value="Team">Team</option>
                 <option value="Both">Both Individual &amp; Team</option>
               </select>
+              <p className="mt-1 text-[11px] text-slate-500">
+                Choose the format explicitly — even team sports such as Football, Cricket,
+                Volleyball, Basketball, Kabaddi, or Hockey can run Individual or Team events.
+              </p>
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-700">Maximum Capacity *</label>
@@ -751,6 +833,117 @@ export function EventWizardPage() {
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
+
+            {form.participationType !== 'Individual' && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 sm:col-span-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-slate-900">
+                      Team Size Configuration *
+                    </p>
+                    <p className="text-[11px] text-slate-600">
+                      Specify how many participants are required in a registered team.
+                    </p>
+                  </div>
+                  <div className="flex gap-2 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, teamSizeMode: 'fixed' }))}
+                      className={`rounded-lg px-2.5 py-1 ${
+                        form.teamSizeMode === 'fixed'
+                          ? 'bg-emerald-600 text-white'
+                          : 'border border-slate-300 bg-white text-slate-700'
+                      }`}
+                    >
+                      Fixed Team Size
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setForm((p) => ({ ...p, teamSizeMode: 'range' }))}
+                      className={`rounded-lg px-2.5 py-1 ${
+                        form.teamSizeMode === 'range'
+                          ? 'bg-emerald-600 text-white'
+                          : 'border border-slate-300 bg-white text-slate-700'
+                      }`}
+                    >
+                      Min / Max Range
+                    </button>
+                  </div>
+                </div>
+
+                {form.teamSizeMode === 'fixed' ? (
+                  <div className="mt-3 max-w-xs">
+                    <label
+                      htmlFor="wizard-team-size"
+                      className="block text-xs font-semibold text-slate-800"
+                    >
+                      Team Size *
+                    </label>
+                    <input
+                      id="wizard-team-size"
+                      type="number"
+                      min={1}
+                      max={500}
+                      step={1}
+                      required
+                      placeholder="e.g. 11 (Cricket), 7 (Football), 6 (Volleyball)"
+                      value={form.teamSize}
+                      onChange={(e) => setForm((p) => ({ ...p, teamSize: e.target.value }))}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                    />
+                  </div>
+                ) : (
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="wizard-min-team-size"
+                        className="block text-xs font-semibold text-slate-800"
+                      >
+                        Minimum Team Size *
+                      </label>
+                      <input
+                        id="wizard-min-team-size"
+                        type="number"
+                        min={1}
+                        max={500}
+                        step={1}
+                        required
+                        placeholder="e.g. 5"
+                        value={form.minTeamSize}
+                        onChange={(e) => setForm((p) => ({ ...p, minTeamSize: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor="wizard-max-team-size"
+                        className="block text-xs font-semibold text-slate-800"
+                      >
+                        Maximum Team Size *
+                      </label>
+                      <input
+                        id="wizard-max-team-size"
+                        type="number"
+                        min={1}
+                        max={500}
+                        step={1}
+                        required
+                        placeholder="e.g. 11"
+                        value={form.maxTeamSize}
+                        onChange={(e) => setForm((p) => ({ ...p, maxTeamSize: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {!teamSizeValidation.valid && (
+                  <p className="mt-2 text-xs font-semibold text-rose-600">
+                    {teamSizeValidation.error}
+                  </p>
+                )}
+              </div>
+            )}
             <div>
               <label className="block text-xs font-medium text-slate-700">Eligibility Criteria</label>
               <input

@@ -24,7 +24,7 @@ import { publicService } from '../../services/publicService';
 export function EventDetailsPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const { isAuthenticated, hasRole, primaryRole } = useAuth();
+  const { isAuthenticated, hasRole, primaryRole, user } = useAuth();
 
   const [event, setEvent] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -35,7 +35,11 @@ export function EventDetailsPage() {
   const [myTeams, setMyTeams] = useState([]);
   const [regForm, setRegForm] = useState({
     participationMode: 'Individual',
+    teamEntryMode: 'inline',
     teamId: '',
+    teamName: '',
+    teamCaptain: { fullName: '', email: '', phoneNo: '' },
+    teamMembers: [],
     jerseySize: 'M',
     notes: '',
     fieldAnswers: {},
@@ -74,6 +78,16 @@ export function EventDetailsPage() {
     }
   }
 
+  function createEmptyRoster(evObj) {
+    const count = Math.max(1, Number(evObj?.minTeamSize ?? evObj?.teamSize ?? 1));
+    return Array.from({ length: count }, (_, idx) => ({
+      fullName: '',
+      email: '',
+      phoneNo: '',
+      roleLabel: idx === 0 ? 'Captain / Player' : 'Player',
+    }));
+  }
+
   function handleRegisterClick() {
     setRegisterNotice('');
     if (!isAuthenticated) {
@@ -87,7 +101,17 @@ export function EventDetailsPage() {
       return;
     }
     const defaultMode = event.participationType === 'Team' ? 'Team' : 'Individual';
-    setRegForm((p) => ({ ...p, participationMode: defaultMode }));
+    setRegForm((p) => ({
+      ...p,
+      participationMode: defaultMode,
+      teamEntryMode: 'inline',
+      teamCaptain: {
+        fullName: user?.fullName || `${user?.firstName || ''} ${user?.lastName || ''}`.trim(),
+        email: user?.email || '',
+        phoneNo: user?.phoneNo || '',
+      },
+      teamMembers: createEmptyRoster(event),
+    }));
     if (['Team', 'Both'].includes(event.participationType)) {
       participantService
         .listTeams()
@@ -102,21 +126,118 @@ export function EventDetailsPage() {
     setCheckoutOpen(true);
   }
 
+  function validateInlineTeamClient() {
+    if (regForm.participationMode !== 'Team' || regForm.teamEntryMode !== 'inline') {
+      return { valid: true, error: '' };
+    }
+    const minSize = Number(event?.minTeamSize ?? event?.teamSize ?? 1);
+    const maxSize = Number(event?.maxTeamSize ?? event?.teamSize ?? minSize);
+    const phoneRe = /^[+]?[0-9\s()-]{10,18}$/;
+    const emailRe = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!regForm.teamName || regForm.teamName.trim().length < 2) {
+      return { valid: false, error: 'Team Name must be at least 2 characters.' };
+    }
+    const cap = regForm.teamCaptain || {};
+    if (!cap.fullName?.trim() || cap.fullName.trim().length < 2) {
+      return { valid: false, error: 'Team Captain full name is required.' };
+    }
+    if (!emailRe.test(String(cap.email || '').trim())) {
+      return { valid: false, error: 'Enter a valid Team Captain email.' };
+    }
+    if (!phoneRe.test(String(cap.phoneNo || '').trim())) {
+      return { valid: false, error: 'Enter a valid Team Captain phone number (10–18 digits).' };
+    }
+
+    const members = regForm.teamMembers || [];
+    if (members.length < minSize || members.length > maxSize) {
+      return {
+        valid: false,
+        error:
+          minSize === maxSize
+            ? `Exact team size of ${minSize} member(s) is required.`
+            : `Team must have between ${minSize} and ${maxSize} members.`,
+      };
+    }
+
+    const seenEmails = new Set();
+    const seenPhones = new Set();
+    for (let i = 0; i < members.length; i += 1) {
+      const m = members[i];
+      if (!m.fullName?.trim() || m.fullName.trim().length < 2) {
+        return { valid: false, error: `Team Member ${i + 1}: Full name is required.` };
+      }
+      const em = String(m.email || '').trim().toLowerCase();
+      if (!emailRe.test(em)) {
+        return { valid: false, error: `Team Member ${i + 1}: Valid email is required.` };
+      }
+      const ph = String(m.phoneNo || '').trim();
+      if (!phoneRe.test(ph)) {
+        return {
+          valid: false,
+          error: `Team Member ${i + 1}: Valid phone number (10+ digits) is required.`,
+        };
+      }
+      const phDigits = ph.replace(/\D/g, '');
+      if (seenEmails.has(em) || (phDigits.length >= 7 && seenPhones.has(phDigits))) {
+        return {
+          valid: false,
+          error: `Duplicate participant at Team Member ${i + 1} (${em}). Each team member must be unique.`,
+        };
+      }
+      seenEmails.add(em);
+      if (phDigits.length >= 7) seenPhones.add(phDigits);
+    }
+
+    return { valid: true, error: '' };
+  }
+
   async function submitRegistration(e) {
     e.preventDefault();
     setRegisterNotice('');
+    if (regForm.participationMode === 'Team') {
+      if (regForm.teamEntryMode === 'existing' && !regForm.teamId) {
+        setRegisterNotice('Select one of your existing captain teams to proceed.');
+        return;
+      }
+      const tv = validateInlineTeamClient();
+      if (!tv.valid) {
+        setRegisterNotice(tv.error);
+        return;
+      }
+    }
+
     setSubmittingReg(true);
     try {
-      const res = await participantService.registerForEvent(event.id, {
+      const isTeam = regForm.participationMode === 'Team';
+      const bodyPayload = {
         participationMode: regForm.participationMode,
-        teamId: regForm.participationMode === 'Team' ? Number(regForm.teamId) : null,
+        ...(isTeam && regForm.teamEntryMode === 'existing'
+          ? { teamId: Number(regForm.teamId) }
+          : isTeam
+            ? {
+                teamName: regForm.teamName.trim(),
+                teamCaptain: {
+                  fullName: regForm.teamCaptain.fullName.trim(),
+                  email: regForm.teamCaptain.email.trim().toLowerCase(),
+                  phoneNo: regForm.teamCaptain.phoneNo.trim(),
+                },
+                teamMembers: regForm.teamMembers.map((m) => ({
+                  fullName: m.fullName.trim(),
+                  email: m.email.trim().toLowerCase(),
+                  phoneNo: m.phoneNo.trim(),
+                  roleLabel: m.roleLabel || 'Player',
+                })),
+              }
+            : { teamId: null }),
         acceptRules: regForm.acceptRules,
         fieldAnswers: regForm.fieldAnswers,
         customAnswers: {
           jerseySize: regForm.jerseySize,
           notes: regForm.notes,
         },
-      });
+      };
+      const res = await participantService.registerForEvent(event.id, bodyPayload);
       const reg = res.data?.registration;
       if (res.data?.requiresPayment) {
         setPendingOrderReg(reg);
@@ -571,6 +692,15 @@ export function EventDetailsPage() {
                     {event.remainingSlots} of {event.maxCapacity} slots available
                   </span>
                 </div>
+                {event.participationType !== 'Individual' &&
+                  (event.teamSize || (event.minTeamSize && event.maxTeamSize)) && (
+                    <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-emerald-900 font-semibold">
+                      Format: {event.participationType} · Team Size:{' '}
+                      {event.minTeamSize && event.maxTeamSize && event.minTeamSize !== event.maxTeamSize
+                        ? `${event.minTeamSize}–${event.maxTeamSize} players`
+                        : `${event.teamSize || event.minTeamSize} player(s)`}
+                    </div>
+                  )}
               </div>
 
               {registerNotice && (
@@ -608,7 +738,11 @@ export function EventDetailsPage() {
 
       {checkoutOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl">
+          <div
+            className={`max-h-[90vh] w-full overflow-y-auto rounded-2xl bg-white p-6 shadow-xl ${
+              regForm.participationMode === 'Team' ? 'max-w-3xl' : 'max-w-lg'
+            }`}
+          >
             <div className="mb-4 flex items-start justify-between">
               <div>
                 <h2 className="text-lg font-bold text-slate-900">Event Registration &amp; Checkout</h2>
@@ -663,9 +797,17 @@ export function EventDetailsPage() {
                   <label className="block font-semibold text-slate-700">Participation Mode</label>
                   <select
                     value={regForm.participationMode}
-                    onChange={(e) =>
-                      setRegForm((p) => ({ ...p, participationMode: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      const nextMode = e.target.value;
+                      setRegForm((p) => ({
+                        ...p,
+                        participationMode: nextMode,
+                        teamMembers:
+                          nextMode === 'Team' && p.teamMembers.length === 0
+                            ? createEmptyRoster(event)
+                            : p.teamMembers,
+                      }));
+                    }}
                     className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
                   >
                     {event.participationType !== 'Team' && (
@@ -677,33 +819,289 @@ export function EventDetailsPage() {
                   </select>
                 </div>
 
-                {regForm.participationMode === 'Team' && (
-                  <div>
-                    <label className="block font-semibold text-slate-700">Select Your Team</label>
-                    <select
-                      required
-                      value={regForm.teamId}
-                      onChange={(e) => setRegForm((p) => ({ ...p, teamId: e.target.value }))}
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-                    >
-                      <option value="">Choose team...</option>
-                      {myTeams.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.teamName} ({t.members.length} members)
-                        </option>
-                      ))}
-                    </select>
-                    {myTeams.length === 0 && (
-                      <p className="mt-1 text-[11px] text-amber-700">
-                        No captain team found for this event.{' '}
-                        <Link to="/participant/teams" className="underline">
-                          Create one first
-                        </Link>
-                        .
-                      </p>
-                    )}
-                  </div>
-                )}
+                {regForm.participationMode === 'Team' && (() => {
+                  const minSize = Number(event.minTeamSize ?? event.teamSize ?? 1);
+                  const maxSize = Number(event.maxTeamSize ?? event.teamSize ?? minSize);
+                  const inlineCheck = validateInlineTeamClient();
+
+                  return (
+                    <div className="space-y-4 rounded-xl border border-emerald-200 bg-emerald-50/40 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-bold text-slate-900">
+                            Dynamic Team Registration (Required Team Size:{' '}
+                            {minSize === maxSize ? `${minSize} member(s)` : `${minSize}–${maxSize} members`})
+                          </p>
+                          <p className="text-[11px] text-slate-600">
+                            Generated from organizer configuration. All required member entries must be unique and complete.
+                          </p>
+                        </div>
+                        <div className="flex gap-1.5 text-[11px] font-semibold">
+                          <button
+                            type="button"
+                            onClick={() => setRegForm((p) => ({ ...p, teamEntryMode: 'inline' }))}
+                            className={`rounded-lg px-2.5 py-1 ${
+                              regForm.teamEntryMode === 'inline'
+                                ? 'bg-emerald-600 text-white'
+                                : 'border border-slate-300 bg-white text-slate-700'
+                            }`}
+                          >
+                            Enter Team &amp; Roster
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setRegForm((p) => ({ ...p, teamEntryMode: 'existing' }))}
+                            className={`rounded-lg px-2.5 py-1 ${
+                              regForm.teamEntryMode === 'existing'
+                                ? 'bg-emerald-600 text-white'
+                                : 'border border-slate-300 bg-white text-slate-700'
+                            }`}
+                          >
+                            Saved Team ({myTeams.length})
+                          </button>
+                        </div>
+                      </div>
+
+                      {regForm.teamEntryMode === 'existing' ? (
+                        <div>
+                          <label className="block font-semibold text-slate-700">
+                            Select Saved Team ({minSize === maxSize ? `${minSize} required` : `${minSize}–${maxSize} required`})
+                          </label>
+                          <select
+                            required
+                            value={regForm.teamId}
+                            onChange={(e) => setRegForm((p) => ({ ...p, teamId: e.target.value }))}
+                            className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                          >
+                            <option value="">Choose team...</option>
+                            {myTeams.map((t) => (
+                              <option key={t.id} value={t.id}>
+                                {t.teamName} ({t.members.length}/{maxSize} members)
+                              </option>
+                            ))}
+                          </select>
+                          {myTeams.length === 0 && (
+                            <p className="mt-1 text-[11px] text-amber-700">
+                              No saved team found. Switch to “Enter Team &amp; Roster” above or{' '}
+                              <Link to="/participant/teams" className="underline">
+                                create one on My Teams
+                              </Link>
+                              .
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-4">
+                          <div>
+                            <label className="block font-semibold text-slate-800">Team Name *</label>
+                            <input
+                              type="text"
+                              required
+                              placeholder="e.g. Navrang United FC"
+                              value={regForm.teamName}
+                              onChange={(e) => setRegForm((p) => ({ ...p, teamName: e.target.value }))}
+                              className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+                            />
+                          </div>
+
+                          <div className="rounded-lg border border-slate-200 bg-white p-3">
+                            <div className="mb-2 flex items-center justify-between">
+                              <p className="font-bold text-slate-900">Team Captain Details *</p>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRegForm((p) => {
+                                    const next = [...p.teamMembers];
+                                    if (next[0]) {
+                                      next[0] = {
+                                        ...next[0],
+                                        fullName: p.teamCaptain.fullName,
+                                        email: p.teamCaptain.email,
+                                        phoneNo: p.teamCaptain.phoneNo,
+                                        roleLabel: 'Captain / Player',
+                                      };
+                                    }
+                                    return { ...p, teamMembers: next };
+                                  })
+                                }
+                                className="rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                              >
+                                Copy Captain into Team Member 1
+                              </button>
+                            </div>
+                            <div className="grid gap-2.5 sm:grid-cols-3">
+                              <input
+                                type="text"
+                                required
+                                placeholder="Captain Full Name *"
+                                value={regForm.teamCaptain.fullName}
+                                onChange={(e) =>
+                                  setRegForm((p) => ({
+                                    ...p,
+                                    teamCaptain: { ...p.teamCaptain, fullName: e.target.value },
+                                  }))
+                                }
+                                className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                              />
+                              <input
+                                type="email"
+                                required
+                                placeholder="Captain Email *"
+                                value={regForm.teamCaptain.email}
+                                onChange={(e) =>
+                                  setRegForm((p) => ({
+                                    ...p,
+                                    teamCaptain: { ...p.teamCaptain, email: e.target.value },
+                                  }))
+                                }
+                                className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                              />
+                              <input
+                                type="tel"
+                                required
+                                placeholder="Captain Phone *"
+                                value={regForm.teamCaptain.phoneNo}
+                                onChange={(e) =>
+                                  setRegForm((p) => ({
+                                    ...p,
+                                    teamCaptain: { ...p.teamCaptain, phoneNo: e.target.value },
+                                  }))
+                                }
+                                className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="space-y-2.5">
+                            <div className="flex items-center justify-between">
+                              <p className="font-bold text-slate-900">
+                                Team Roster ({regForm.teamMembers.length} of{' '}
+                                {minSize === maxSize ? minSize : `${minSize}–${maxSize}`} Members)
+                              </p>
+                              {maxSize > minSize && regForm.teamMembers.length < maxSize && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setRegForm((p) => ({
+                                      ...p,
+                                      teamMembers: [
+                                        ...p.teamMembers,
+                                        { fullName: '', email: '', phoneNo: '', roleLabel: 'Player' },
+                                      ],
+                                    }))
+                                  }
+                                  className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                >
+                                  + Add Team Member
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="space-y-2">
+                              {regForm.teamMembers.map((member, idx) => (
+                                <div
+                                  key={idx}
+                                  className="rounded-lg border border-slate-200 bg-white p-2.5"
+                                >
+                                  <div className="mb-1.5 flex items-center justify-between">
+                                    <span className="font-bold text-slate-800">
+                                      Team Member {idx + 1} *
+                                    </span>
+                                    {regForm.teamMembers.length > minSize && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setRegForm((p) => ({
+                                            ...p,
+                                            teamMembers: p.teamMembers.filter((_, i) => i !== idx),
+                                          }))
+                                        }
+                                        className="text-[11px] font-semibold text-rose-600 hover:underline"
+                                      >
+                                        Remove
+                                      </button>
+                                    )}
+                                  </div>
+                                  <div className="grid gap-2 sm:grid-cols-4">
+                                    <input
+                                      type="text"
+                                      required
+                                      placeholder="Full Name *"
+                                      value={member.fullName}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setRegForm((p) => ({
+                                          ...p,
+                                          teamMembers: p.teamMembers.map((m, i) =>
+                                            i === idx ? { ...m, fullName: val } : m
+                                          ),
+                                        }));
+                                      }}
+                                      className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                                    />
+                                    <input
+                                      type="email"
+                                      required
+                                      placeholder="Email *"
+                                      value={member.email}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setRegForm((p) => ({
+                                          ...p,
+                                          teamMembers: p.teamMembers.map((m, i) =>
+                                            i === idx ? { ...m, email: val } : m
+                                          ),
+                                        }));
+                                      }}
+                                      className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                                    />
+                                    <input
+                                      type="tel"
+                                      required
+                                      placeholder="Phone (10+ digits) *"
+                                      value={member.phoneNo}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setRegForm((p) => ({
+                                          ...p,
+                                          teamMembers: p.teamMembers.map((m, i) =>
+                                            i === idx ? { ...m, phoneNo: val } : m
+                                          ),
+                                        }));
+                                      }}
+                                      className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                                    />
+                                    <input
+                                      type="text"
+                                      placeholder="Role / Position"
+                                      value={member.roleLabel}
+                                      onChange={(e) => {
+                                        const val = e.target.value;
+                                        setRegForm((p) => ({
+                                          ...p,
+                                          teamMembers: p.teamMembers.map((m, i) =>
+                                            i === idx ? { ...m, roleLabel: val } : m
+                                          ),
+                                        }));
+                                      }}
+                                      className="rounded border border-slate-300 px-2.5 py-1.5 text-xs"
+                                    />
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+
+                          {!inlineCheck.valid && (
+                            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-800">
+                              {inlineCheck.error}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div>
@@ -797,7 +1195,13 @@ export function EventDetailsPage() {
 
                 <button
                   type="submit"
-                  disabled={submittingReg || !regForm.acceptRules}
+                  disabled={
+                    submittingReg ||
+                    !regForm.acceptRules ||
+                    (regForm.participationMode === 'Team' &&
+                      regForm.teamEntryMode === 'inline' &&
+                      !validateInlineTeamClient().valid)
+                  }
                   className="w-full rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {submittingReg

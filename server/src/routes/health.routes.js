@@ -15,7 +15,7 @@ router.get('/health', (_req, res) => {
     message: 'KhelSetu Phase 1 API is running',
     data: {
       service: 'khelsetu-server',
-      phase: 'Phase 1 - Project Foundation & Architecture',
+      phase: 'Phase 1 Complete (Modules 1-18)',
       environment: env.NODE_ENV,
       uptimeSeconds: Math.round(process.uptime()),
       integrations: {

@@ -83,6 +83,11 @@ router.put(
   validate({ params: positiveIntParamSchema, body: eventDraftSchema }),
   organizerController.updateDraftEvent
 );
+router.delete(
+  '/events/:id/draft',
+  validate({ params: positiveIntParamSchema }),
+  organizerController.deleteDraftEvent
+);
 router.post(
   '/events/:id/submit',
   validate({ params: positiveIntParamSchema }),

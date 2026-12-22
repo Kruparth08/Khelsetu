@@ -53,7 +53,7 @@ function buildCookieOptions(maxAgeMs) {
   return {
     httpOnly: true,
     secure: Boolean(env.COOKIE_SECURE),
-    sameSite: env.COOKIE_SECURE ? 'none' : 'lax',
+    sameSite: env.COOKIE_SAME_SITE || (env.COOKIE_SECURE ? 'none' : 'lax'),
     path: '/',
     ...(maxAgeMs ? { maxAge: maxAgeMs } : {}),
   };

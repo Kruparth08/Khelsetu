@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CalendarPlus, Send } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { CalendarPlus, FileText, Send, Trash2 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import ConfirmDialog from '../../components/common/ConfirmDialog';
 import { StatusPill } from '../../components/common/StatusPill';
 import { Card } from '../../components/ui/Card';
 import { organizerService } from '../../services/organizerService';
@@ -14,11 +15,14 @@ const APPROVAL_TONE = {
 };
 
 export function OrganizerEventsPage() {
+  const [searchParams] = useSearchParams();
   const [events, setEvents] = useState([]);
-  const [filterStatus, setFilterStatus] = useState('');
+  const [filterStatus, setFilterStatus] = useState(() => searchParams.get('approvalStatus') || '');
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState({ type: '', text: '' });
+  const [draftToDelete, setDraftToDelete] = useState(null);
+  const [deletingDraft, setDeletingDraft] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,6 +51,31 @@ export function OrganizerEventsPage() {
       await load();
     } catch (err) {
       setMsg({ type: 'error', text: err.message });
+    }
+  }
+
+  async function handleConfirmDeleteDraft() {
+    if (!draftToDelete) return;
+    setDeletingDraft(true);
+    setMsg({ type: '', text: '' });
+    const target = draftToDelete;
+    try {
+      const res = await organizerService.deleteDraft(target.id);
+      setEvents((prev) => prev.filter((item) => item.id !== target.id));
+      setDraftToDelete(null);
+      setMsg({
+        type: 'success',
+        text: res.message || `Draft event "${target.title}" deleted successfully.`,
+      });
+      await load();
+    } catch (err) {
+      setDraftToDelete(null);
+      setMsg({
+        type: 'error',
+        text: err.message || 'Failed to delete draft event.',
+      });
+    } finally {
+      setDeletingDraft(false);
     }
   }
 
@@ -101,7 +130,24 @@ export function OrganizerEventsPage() {
       {loading ? (
         <p className="py-8 text-center text-sm text-slate-500">Loading your events...</p>
       ) : events.length === 0 ? (
-        <p className="py-8 text-center text-sm text-slate-500">No events found.</p>
+        <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-10 text-center">
+          <FileText className="mb-2 h-6 w-6 text-slate-400" />
+          <p className="text-sm font-medium text-slate-700">
+            {filterStatus === 'Draft' ? 'No draft events found.' : 'No events found.'}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {filterStatus === 'Draft'
+              ? 'You have no saved draft events at the moment.'
+              : 'Try adjusting your filters or create a new event draft.'}
+          </p>
+          <Link
+            to="/organizer/events/new"
+            className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+          >
+            <CalendarPlus className="h-3.5 w-3.5" />
+            Create New Draft
+          </Link>
+        </div>
       ) : (
         <div className="space-y-3">
           {events.map((ev) => {
@@ -109,6 +155,8 @@ export function OrganizerEventsPage() {
             const canEditDraft = ['Draft', 'ChangesRequested', 'Rejected'].includes(
               ev.approvalStatus
             );
+            const canDeleteDraft =
+              ev.approvalStatus === 'Draft' && ev.publicationStatus === 'Unpublished';
             return (
               <div
                 key={ev.id}
@@ -158,6 +206,16 @@ export function OrganizerEventsPage() {
                         </button>
                       </>
                     )}
+                    {canDeleteDraft && (
+                      <button
+                        type="button"
+                        onClick={() => setDraftToDelete(ev)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 font-semibold text-rose-700 transition hover:bg-rose-100"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Delete
+                      </button>
+                    )}
                     <Link
                       to={`/organizer/events/${ev.id}/manage`}
                       className="rounded-lg bg-slate-900 px-3 py-1.5 font-semibold text-white hover:bg-slate-800"
@@ -171,6 +229,20 @@ export function OrganizerEventsPage() {
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(draftToDelete)}
+        title="Delete Draft Event"
+        itemLabel={draftToDelete?.title}
+        message="Are you sure you want to permanently delete this draft event? This action cannot be undone."
+        cancelLabel="Cancel"
+        confirmLabel="Delete"
+        loading={deletingDraft}
+        onCancel={() => {
+          if (!deletingDraft) setDraftToDelete(null);
+        }}
+        onConfirm={handleConfirmDeleteDraft}
+      />
     </Card>
   );
 }

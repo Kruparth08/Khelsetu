@@ -15,6 +15,7 @@ import { AdminReportsPage } from '../pages/admin/AdminReportsPage';
 import { AdminSettingsPage } from '../pages/admin/AdminSettingsPage';
 import { AdminUsersPage } from '../pages/admin/AdminUsersPage';
 import { NotificationsAndSupportPage } from '../pages/common/NotificationsAndSupportPage';
+import { AiIntelligencePage } from '../pages/common/AiIntelligencePage';
 import { ProfileSettingsPage } from '../pages/common/ProfileSettingsPage';
 import { OrganizerDashboardPage } from '../pages/organizer/OrganizerDashboardPage';
 import { OrganizerEventManagePage } from '../pages/organizer/OrganizerEventManagePage';
@@ -56,6 +57,7 @@ const ADMIN_NAV = [
   { to: '/admin/events', label: 'Events & Approvals' },
   { to: '/admin/finance', label: 'Payments & Refunds' },
   { to: '/admin/reports', label: 'Reports & Analytics' },
+  { to: '/admin/intelligence', label: 'AI Intelligence' },
   { to: '/admin/users', label: 'Users & RBAC' },
   { to: '/admin/categories', label: 'Categories' },
   { to: '/admin/content', label: 'Sponsors, Gallery & Blogs' },
@@ -69,6 +71,7 @@ const ORGANIZER_NAV = [
   { to: '/organizer/events', label: 'My Events' },
   { to: '/organizer/events/new', label: 'Create Event Wizard' },
   { to: '/organizer/reports', label: 'Reports & Analytics' },
+  { to: '/organizer/intelligence', label: 'AI Intelligence' },
   { to: '/organizer/profile', label: 'Organization Profile' },
   { to: '/notifications', label: 'Notifications & Support' },
 ];
@@ -170,6 +173,7 @@ export function AppRoutes() {
           <Route path="events/:id/results-media" element={<AdminEventResultsAndMediaPage />} />
           <Route path="finance" element={<AdminFinancePage />} />
           <Route path="reports" element={<AdminReportsPage />} />
+          <Route path="intelligence" element={<AiIntelligencePage role="admin" />} />
           <Route path="users" element={<AdminUsersPage />} />
           <Route path="categories" element={<AdminCategoriesPage />} />
           <Route path="content" element={<AdminContentPage />} />
@@ -191,6 +195,7 @@ export function AppRoutes() {
           <Route path="events/:id/edit" element={<EventWizardPage />} />
           <Route path="events/:id/manage" element={<OrganizerEventManagePage />} />
           <Route path="reports" element={<OrganizerReportsPage />} />
+          <Route path="intelligence" element={<AiIntelligencePage role="organizer" />} />
           <Route path="profile" element={<OrganizerProfilePage />} />
         </Route>
 

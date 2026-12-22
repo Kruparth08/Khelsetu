@@ -79,6 +79,45 @@ export async function authenticate(req, _res, next) {
   }
 }
 
+/**
+ * Populates req.user when a valid access cookie/bearer token is present; otherwise continues as Visitor.
+ */
+export async function optionalAuthenticate(req, _res, next) {
+  try {
+    const token = extractAccessToken(req);
+    if (!token) {
+      req.user = null;
+      return next();
+    }
+    const payload = verifyAccessToken(token);
+    if (payload?.type !== 'access' || !payload?.sub) {
+      req.user = null;
+      return next();
+    }
+    const user = await prisma.user.findUnique({
+      where: { id: BigInt(payload.sub) },
+      include: { userRoles: { include: { role: true } } },
+    });
+    if (!user || user.deletedAt || user.status !== 'Active') {
+      req.user = null;
+      return next();
+    }
+    req.user = {
+      id: user.id.toString(),
+      email: user.email,
+      firstName: user.firstName,
+      lastName: user.lastName,
+      status: user.status,
+      isVerified: user.isVerified,
+      roles: user.userRoles.map((ur) => ur.role.name),
+    };
+    return next();
+  } catch {
+    req.user = null;
+    return next();
+  }
+}
+
 export function requireVerified(req, _res, next) {
   if (!req.user?.isVerified) {
     return next(
